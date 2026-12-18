@@ -1,5 +1,9 @@
 # Changelog
 
+### 0.22.16 (2026-12-18)
+
+- fix: the Composer dist archive no longer ships `benchmarks/`, `tools/` and `.php-cs-fixer.dist.php`
+
 ### 0.22.15 (2026-10-09)
 
 - Add `AstDeclarationFinder`: `classLikeFqn()`, `classLikes()` (by fully qualified name) and `methods()` (by name and optional exact line span) over the AST from `PhpCodeParser::getAstFromString()`. Consumers that map evidence to exactly one declaration get all candidates and decide what zero or several matches mean.

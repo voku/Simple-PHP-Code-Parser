@@ -10,3 +10,6 @@
 /phpstan.neon export-ignore
 /phpunit.xml export-ignore
 /renovate.json export-ignore
+/benchmarks export-ignore
+/tools export-ignore
+/.php-cs-fixer.dist.php export-ignore
