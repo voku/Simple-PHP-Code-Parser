@@ -180,16 +180,18 @@ class PHPProperty extends BasePHPElement
     public function readObjectFromPromotedParam(Param $parameter, ?string $classStr = null): self
     {
         $parameterVar = $parameter->var;
-        if (
-            !($parameterVar instanceof \PhpParser\Node\Expr\Variable)
-            || !\is_string($parameterVar->name)
-        ) {
+        if (!($parameterVar instanceof \PhpParser\Node\Expr\Variable)) {
+            return $this;
+        }
+
+        $parameterName = $parameterVar->name;
+        if (!\is_string($parameterName)) {
             return $this;
         }
 
         $this->prepareNode($parameter);
 
-        $this->name = $parameterVar->name;
+        $this->name = $parameterName;
         $this->is_static = false;
 
         $this->access = self::getVisibilityFromModifierFlags($parameter->flags);
