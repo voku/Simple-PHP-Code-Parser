@@ -348,6 +348,10 @@ class PHPFunction extends BasePHPElement
      */
     private function readPhpDocByTokens(string $docComment): void
     {
+        if (!\str_contains($docComment, '@return') && !\str_contains($docComment, '-return')) {
+            return;
+        }
+
         $tokens = Utils::modernPhpdocTokens($docComment);
 
         // Track standard (@return) and extended (@phpstan-return / @psalm-return) content separately

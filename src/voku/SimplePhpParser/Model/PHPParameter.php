@@ -360,54 +360,9 @@ class PHPParameter extends BasePHPElement
      */
     private function readPhpDocByTokens(string $docComment, string $parameterName): void
     {
-        $tokens = Utils::modernPhpdocTokens($docComment);
-
-        // Track standard (@param) and extended (@phpstan-param / @psalm-param) content separately
-        // so that the more specific phpstan/psalm annotation always wins regardless of tag order.
-        // We scan the ENTIRE docblock to find all occurrences of both tag types for this parameter.
-        $paramContent = null;
-        $extendedParamContent = null;
-        $currentTarget = null; // 'standard' | 'extended'
-        $currentContent = '';
-
-        foreach ($tokens->getTokens() as $token) {
-            $content = $token[0];
-
-            if ($content === '@param') {
-                $currentTarget = 'standard';
-                $currentContent = '';
-                continue;
-            }
-
-            if ($content === '@psalm-param' || $content === '@phpstan-param') {
-                $currentTarget = 'extended';
-                $currentContent = '';
-                continue;
-            }
-
-            if ($currentTarget !== null) {
-                // Check if we hit the target parameter variable e.g. `$param`.
-                if ($content === '$' . $parameterName) {
-                    if ($currentTarget === 'standard') {
-                        $paramContent = \trim($currentContent);
-                    } else {
-                        $extendedParamContent = \trim($currentContent);
-                    }
-                    $currentTarget = null;
-                    $currentContent = '';
-                    continue;
-                }
-
-                // Check if we hit a different parameter variable — discard this tag.
-                if (\strlen($content) > 1 && $content[0] === '$') {
-                    $currentTarget = null;
-                    $currentContent = '';
-                    continue;
-                }
-
-                $currentContent .= $content;
-            }
-        }
+        $paramContents = Utils::phpdocParamContents($docComment);
+        $paramContent = $paramContents['standard'][$parameterName] ?? null;
+        $extendedParamContent = $paramContents['extended'][$parameterName] ?? null;
 
         // Prefer @phpstan-param / @psalm-param over plain @param regardless of tag order.
         $bestContent = null;
@@ -440,6 +395,11 @@ class PHPParameter extends BasePHPElement
     private function reportBrokenParamTagWithoutType(string $docComment, string $parameterName): void
     {
         if ($this->line === null) {
+            return;
+        }
+
+        // Building the exact pattern for every parameter is expensive and almost never needed.
+        if (!\preg_match('#@(?:psalm-|phpstan-)?param[ \t]+\$#', $docComment)) {
             return;
         }
 

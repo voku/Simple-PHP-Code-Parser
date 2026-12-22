@@ -610,6 +610,57 @@ final class Utils
     }
 
     /**
+     * The raw types of all parameters a docblock documents, by parameter name.
+     *
+     * Standard (@param) and extended (@phpstan-param / @psalm-param) content is kept
+     * separately, so that callers can prefer the more specific annotation regardless of
+     * the tag order. The last tag of a parameter wins.
+     *
+     * @return array{standard: array<array-key, string>, extended: array<array-key, string>}
+     */
+    public static function phpdocParamContents(string $docComment): array
+    {
+        static $lastDocComment = null;
+        static $lastContents = ['standard' => [], 'extended' => []];
+
+        // Every parameter of a function asks for the same docblock again.
+        if ($lastDocComment === $docComment) {
+            return $lastContents;
+        }
+
+        $contents = ['standard' => [], 'extended' => []];
+        if (\str_contains($docComment, '@param') || \str_contains($docComment, '-param')) {
+            $currentTarget = null;
+            $currentContent = '';
+
+            foreach (self::modernPhpdocTokens($docComment)->getTokens() as $token) {
+                $content = $token[0];
+
+                if ($content === '@param') {
+                    $currentTarget = 'standard';
+                    $currentContent = '';
+                } elseif ($content === '@psalm-param' || $content === '@phpstan-param') {
+                    $currentTarget = 'extended';
+                    $currentContent = '';
+                } elseif ($currentTarget !== null) {
+                    // The first variable behind the tag is the parameter it documents.
+                    if (\strlen($content) > 1 && $content[0] === '$') {
+                        $contents[$currentTarget][\substr($content, 1)] = \trim($currentContent);
+                        $currentTarget = null;
+                    } else {
+                        $currentContent .= $content;
+                    }
+                }
+            }
+        }
+
+        $lastDocComment = $docComment;
+        $lastContents = $contents;
+
+        return $contents;
+    }
+
+    /**
      * @throws \PHPStan\PhpDocParser\Parser\ParserException
      */
     public static function modernPhpdoc(string $input): string

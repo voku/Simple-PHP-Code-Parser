@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace voku\SimplePhpParser\Parsers\Helper;
 
 use phpDocumentor\Reflection\DocBlock;
+use phpDocumentor\Reflection\DocBlock\DescriptionFactory;
+use phpDocumentor\Reflection\DocBlock\StandardTagFactory;
 use phpDocumentor\Reflection\DocBlockFactory;
 use phpDocumentor\Reflection\DocBlockFactoryInterface;
+use phpDocumentor\Reflection\FqsenResolver;
 use phpDocumentor\Reflection\Location;
 use phpDocumentor\Reflection\Types\Context;
 
@@ -28,16 +31,15 @@ final class MemoizingDocBlockFactory implements DocBlockFactoryInterface
     /** @var array<string, DocBlock> */
     private array $cache = [];
 
-    /**
-     * Contexts are immutable and shared by all declarations of one namespace block.
-     *
-     * @var \WeakMap<Context, string>
-     */
-    private \WeakMap $contextKeys;
+    private readonly DocContextKeys $contextKeys;
+
+    /** What the wrapped factory uses without a context; one instance has one cache key. */
+    private readonly Context $emptyContext;
 
     public function __construct(private readonly DocBlockFactoryInterface $inner)
     {
-        $this->contextKeys = new \WeakMap();
+        $this->contextKeys = new DocContextKeys();
+        $this->emptyContext = new Context('');
     }
 
     /**
@@ -45,7 +47,18 @@ final class MemoizingDocBlockFactory implements DocBlockFactoryInterface
      */
     public static function createInstance(array $additionalTags = []): DocBlockFactoryInterface
     {
-        return new self(DocBlockFactory::createInstance($additionalTags));
+        // reflection-docblock 5 offers no way to put a factory in front of its own.
+        if (!\in_array('createInstance', \get_class_methods(StandardTagFactory::class), true)) {
+            return new self(DocBlockFactory::createInstance($additionalTags));
+        }
+
+        $tagFactory = new MemoizingTagFactory(StandardTagFactory::createInstance(new FqsenResolver()));
+        $factory = new DocBlockFactory(new DescriptionFactory($tagFactory), $tagFactory);
+        foreach ($additionalTags as $tagName => $tagHandler) {
+            $factory->registerTagHandler($tagName, $tagHandler);
+        }
+
+        return new self($factory);
     }
 
     public function create($docblock, ?Context $context = null, ?Location $location = null): DocBlock
@@ -54,11 +67,8 @@ final class MemoizingDocBlockFactory implements DocBlockFactoryInterface
             return $this->inner->create($docblock, $context, $location);
         }
 
-        $key = $docblock;
-        if ($context !== null) {
-            $this->contextKeys[$context] ??= $context->getNamespace() . "\0" . \serialize($context->getNamespaceAliases()) . "\0";
-            $key = $this->contextKeys[$context] . $docblock;
-        }
+        $context ??= $this->emptyContext;
+        $key = $this->contextKeys->keyFor($context) . $docblock;
 
         if (isset($this->cache[$key])) {
             return clone $this->cache[$key];

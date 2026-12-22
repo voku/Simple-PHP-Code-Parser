@@ -535,6 +535,10 @@ class PHPProperty extends BasePHPElement
      */
     private function readPhpDocByTokens(string $docComment): void
     {
+        if (!\str_contains($docComment, '@var') && !\str_contains($docComment, '-var')) {
+            return;
+        }
+
         $tokens = Utils::modernPhpdocTokens($docComment);
 
         // Track standard (@var) and extended (@phpstan-var / @psalm-var) content separately

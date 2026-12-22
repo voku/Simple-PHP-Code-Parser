@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace voku\tests;
 
+use phpDocumentor\Reflection\DocBlock\Description;
+use phpDocumentor\Reflection\DocBlock\Tag;
+use phpDocumentor\Reflection\DocBlock\TagFactory;
+use phpDocumentor\Reflection\DocBlock\Tags\Generic;
 use PHPUnit\Framework\TestCase;
 use voku\SimplePhpParser\Parsers\Helper\MemoizingDocBlockFactory;
+use voku\SimplePhpParser\Parsers\Helper\MemoizingTagFactory;
 use voku\SimplePhpParser\Parsers\Helper\ParserOptions;
 use voku\SimplePhpParser\Parsers\PhpCodeParser;
 
@@ -56,6 +61,57 @@ final class DocBlockMemoizationTest extends TestCase
 
         static::assertSame('\\First\\Type', (string) $a->getTagsByName('return')[0]->getType());
         static::assertSame('\\Second\\Type', (string) $b->getTagsByName('return')[0]->getType());
+    }
+
+    public function testTheSameTagInDifferentDocblocksUsesItsOwnContext(): void
+    {
+        $factory = MemoizingDocBlockFactory::createInstance();
+        $first = "/**\n * First.\n * @param Alias \$a {@see Alias}\n */";
+        $second = "/**\n * Second.\n * @param Alias \$a {@see Alias}\n */";
+
+        $tags = [];
+        foreach ([$first, $second] as $doc) {
+            $tags[] = $factory->create($doc)->getTagsByName('param')[0];
+            $tags[] = $factory->create($doc, new \phpDocumentor\Reflection\Types\Context('A'))->getTagsByName('param')[0];
+            $tags[] = $factory->create($doc, new \phpDocumentor\Reflection\Types\Context('A', ['Alias' => 'B\\Type']))->getTagsByName('param')[0];
+        }
+
+        $types = \array_map(static fn ($tag): string => (string) $tag->getType(), $tags);
+        static::assertSame(['\\Alias', '\\A\\Alias', '\\B\\Type', '\\Alias', '\\A\\Alias', '\\B\\Type'], $types);
+        static::assertSame('@param \\B\\Type $a {@see \\B\\Type}', $tags[5]->render());
+    }
+
+    public function testRegisteringAHandlerInvalidatesMemoizedTags(): void
+    {
+        $inner = new class implements TagFactory {
+            public string $suffix = 'before';
+
+            public function create(string $tagLine, ?\phpDocumentor\Reflection\Types\Context $context = null): Tag
+            {
+                return new Generic('demo', new Description($this->suffix));
+            }
+
+            public function addParameter(string $name, $value): void
+            {
+            }
+
+            public function addService(object $service): void
+            {
+            }
+
+            public function registerTagHandler(string $tagName, $handler): void
+            {
+                $this->suffix = 'after';
+            }
+        };
+        $factory = new MemoizingTagFactory($inner);
+
+        static::assertSame($factory->create('@demo'), $factory->create('@demo'));
+        static::assertSame('@demo before', $factory->create('@demo')->render());
+
+        $factory->registerTagHandler('demo', Generic::class);
+
+        static::assertSame('@demo after', $factory->create('@demo')->render());
     }
 
     public function testExplicitLocationsArePreserved(): void

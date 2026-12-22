@@ -1,5 +1,12 @@
 # Changelog
 
+### 0.22.18 (unreleased)
+
+- perf: function and method bodies that cannot contribute to the models are left out before php-parser builds the AST. This needs php-parser 5 and a source the running PHP accepts; bodies with `define()`, nested functions, classes or an error only php-parser reports are kept, and any error leads to a complete parse, so models, positions and parse errors stay the same. `getAstFromString()` / `getAstFromFile()` still return all bodies
+- perf: names are resolved in a single direct walk over the AST instead of a `NodeTraverser` run with two visitors
+- perf: PHPDoc tags are memoized one by one (new internal `MemoizingTagFactory`), because different docblocks often contain the same tag; needs reflection-docblock 6
+- perf: the documented types of all parameters are read from a docblock once instead of once per parameter
+
 ### 0.22.17 (2026-12-22)
 
 - perf: model extraction no longer builds cyclic ASTs: it links only the parents the models read and releases them afterwards, so ASTs are freed by reference counting instead of repeated garbage collector runs; `getAstFromString()` / `getAstFromFile()` still link every node

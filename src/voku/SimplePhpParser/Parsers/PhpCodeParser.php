@@ -5,21 +5,27 @@ declare(strict_types=1);
 namespace voku\SimplePhpParser\Parsers;
 
 use FilesystemIterator;
+use PhpParser\ErrorHandler\Collecting;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\Parser;
+use PhpParser\Parser\Php8;
 use PhpParser\ParserFactory;
+use PhpParser\PhpVersion;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
 use voku\SimplePhpParser\Model\BasePHPElement;
 use voku\SimplePhpParser\Model\PHPFileInfo;
 use voku\SimplePhpParser\Model\PHPInterface;
+use voku\SimplePhpParser\Parsers\Helper\BodySkippingLexer;
 use voku\SimplePhpParser\Parsers\Helper\ParserContainer;
 use voku\SimplePhpParser\Parsers\Helper\ParserErrorHandler;
 use voku\SimplePhpParser\Parsers\Helper\ParserOptions;
 use voku\SimplePhpParser\Parsers\Helper\Utils;
 use voku\SimplePhpParser\Parsers\Visitors\AstPreparationVisitor;
 use voku\SimplePhpParser\Parsers\Visitors\ASTVisitor;
+use voku\SimplePhpParser\Parsers\Visitors\ModelAstPreparation;
 
 final class PhpCodeParser
 {
@@ -159,7 +165,7 @@ final class PhpCodeParser
             throw new \RuntimeException(self::formatParseErrors($errorHandler));
         }
 
-        self::resolveAst($parsedCode, $errorHandler, new AstPreparationVisitor(), true);
+        self::resolveAst($parsedCode, $errorHandler);
 
         if ($errorHandler->getErrors() !== []) {
             throw new \RuntimeException(self::formatParseErrors($errorHandler));
@@ -660,14 +666,17 @@ final class PhpCodeParser
     ) {
         $errorHandler = new ParserErrorHandler();
 
-        $parsedCode = self::parseAst($phpCode, $errorHandler);
+        $parsedCode = self::parseDeclarations($phpCode, $parserContainer->options())
+            ?? self::parseAst($phpCode, $errorHandler);
 
         if ($parsedCode === null) {
             return $errorHandler;
         }
 
-        $preparation = new AstPreparationVisitor(true);
-        self::resolveAst($parsedCode, $errorHandler, $preparation);
+        // Pass 1: ASTVisitor reads class members eagerly when it enters a class-like
+        // node, so all names have to be resolved before model extraction.
+        $preparation = new ModelAstPreparation(new NameResolver($errorHandler, ['preserveOriginalNames' => false]));
+        $preparation->prepare($parsedCode);
 
         $visitor->fileName = $fileName;
 
@@ -687,6 +696,35 @@ final class PhpCodeParser
     }
 
     /**
+     * Parse without the function bodies the models cannot learn anything from.
+     *
+     * @return array<int, \PhpParser\Node>|null null if only a complete parse gives the right result
+     */
+    private static function parseDeclarations(string $phpCode, ParserOptions $options): ?array
+    {
+        // Before PHP 8.2, the code inside of functions decides whether a class is autoloaded.
+        if (\PHP_VERSION_ID < 80200 && $options->reflectionEnrichment) {
+            return null;
+        }
+
+        if (!BodySkippingLexer::acceptsSource($phpCode)) {
+            return null;
+        }
+
+        static $parser = null;
+        if ($parser === null) {
+            $version = PhpVersion::getNewestSupported();
+            $parser = new Php8(new BodySkippingLexer($version), $version);
+        }
+
+        $errorHandler = new Collecting();
+        $parsedCode = self::parseAndForget($parser, $phpCode, $errorHandler);
+
+        // Errors are always reported from the complete source.
+        return $errorHandler->hasErrors() ? null : $parsedCode;
+    }
+
+    /**
      * @return array<int, \PhpParser\Node>|null
      */
     private static function parseAst(string $phpCode, ParserErrorHandler $errorHandler): ?array
@@ -696,12 +734,20 @@ final class PhpCodeParser
         static $parser = null;
         $parser ??= (new ParserFactory())->createForNewestSupportedVersion();
 
+        return self::parseAndForget($parser, $phpCode, $errorHandler);
+    }
+
+    /**
+     * @return array<int, \PhpParser\Node>|null
+     */
+    private static function parseAndForget(Parser $parser, string $phpCode, Collecting $errorHandler): ?array
+    {
         try {
             return $parser->parse($phpCode, $errorHandler);
         } finally {
             // The parser keeps the tokens of its last input alive, which take about
             // a hundred times the size of the source. Replace them with nothing.
-            $parser->parse('', new ParserErrorHandler());
+            $parser->parse('', new Collecting());
         }
     }
 
@@ -710,26 +756,11 @@ final class PhpCodeParser
      *
      * @phpstan-impure it reports parse errors through $errorHandler
      */
-    private static function resolveAst(
-        array $parsedCode,
-        ParserErrorHandler $errorHandler,
-        AstPreparationVisitor $preparation,
-        bool $keepOriginals = false
-    ): void {
-        $nameResolver = new NameResolver(
-            $errorHandler,
-            [
-                'preserveOriginalNames' => $keepOriginals,
-            ]
-        );
-
-        // Set parent attributes and fully resolve all names before model
-        // extraction. ASTVisitor reads class members eagerly when it enters a
-        // class-like node, so a single traversal would resolve their types too
-        // late.
+    private static function resolveAst(array $parsedCode, ParserErrorHandler $errorHandler): void
+    {
         $traverser = new NodeTraverser();
-        $traverser->addVisitor($preparation);
-        $traverser->addVisitor($nameResolver);
+        $traverser->addVisitor(new AstPreparationVisitor());
+        $traverser->addVisitor(new NameResolver($errorHandler, ['preserveOriginalNames' => true]));
         $traverser->traverse($parsedCode);
     }
 
