@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace voku\tests;
 
+use phpDocumentor\Reflection\DocBlock;
 use phpDocumentor\Reflection\DocBlock\Description;
 use phpDocumentor\Reflection\DocBlock\Tag;
 use phpDocumentor\Reflection\DocBlock\TagFactory;
 use phpDocumentor\Reflection\DocBlock\Tags\Generic;
+use phpDocumentor\Reflection\DocBlockFactoryInterface;
+use phpDocumentor\Reflection\Types\Context;
 use PHPUnit\Framework\TestCase;
 use voku\SimplePhpParser\Parsers\Helper\MemoizingDocBlockFactory;
 use voku\SimplePhpParser\Parsers\Helper\MemoizingTagFactory;
@@ -29,6 +32,28 @@ final class DocBlockMemoizationTest extends TestCase
         static::assertCount(0, $first->getTagsByName('return'));
         static::assertCount(1, $second->getTagsByName('return'));
         static::assertSame('int', (string) $second->getTagsByName('return')[0]->getType());
+    }
+
+    public function testRemovingARepeatedTagKeepsTheOtherOccurrence(): void
+    {
+        $docBlock = MemoizingDocBlockFactory::createInstance()->create("/**\n * @see A\n * @see B\n * @see A\n */");
+        $docBlock->removeTag($docBlock->getTags()[2]);
+
+        $remaining = \array_map(static fn (Tag $tag): string => $tag->render(), \array_values($docBlock->getTags()));
+        static::assertSame(['@see \\A', '@see \\B'], $remaining);
+    }
+
+    public function testAMissingContextReachesTheWrappedFactory(): void
+    {
+        $inner = $this->createStub(DocBlockFactoryInterface::class);
+        $inner->method('create')->willReturnCallback(
+            static fn ($docblock, $context): DocBlock => new DocBlock($context === null ? 'no context' : 'context')
+        );
+        $factory = new MemoizingDocBlockFactory($inner);
+
+        static::assertSame('no context', $factory->create('/** Demo. */')->getSummary());
+        static::assertSame('context', $factory->create('/** Demo. */', new Context(''))->getSummary());
+        static::assertSame('no context', $factory->create('/** Demo. */')->getSummary());
     }
 
     public function testDifferentNamespaceContextIsNotShared(): void
@@ -86,8 +111,12 @@ final class DocBlockMemoizationTest extends TestCase
         $inner = new class implements TagFactory {
             public string $suffix = 'before';
 
+            public int $created = 0;
+
             public function create(string $tagLine, ?\phpDocumentor\Reflection\Types\Context $context = null): Tag
             {
+                ++$this->created;
+
                 return new Generic('demo', new Description($this->suffix));
             }
 
@@ -106,8 +135,9 @@ final class DocBlockMemoizationTest extends TestCase
         };
         $factory = new MemoizingTagFactory($inner);
 
-        static::assertSame($factory->create('@demo'), $factory->create('@demo'));
         static::assertSame('@demo before', $factory->create('@demo')->render());
+        static::assertSame('@demo before', $factory->create('@demo')->render());
+        static::assertSame(1, $inner->created);
 
         $factory->registerTagHandler('demo', Generic::class);
 

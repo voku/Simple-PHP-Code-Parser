@@ -53,6 +53,16 @@ final class BodySkippingLexer extends Emulative
         \T_PAAMAYIM_NEKUDOTAYIM     => true,
     ];
 
+    /** php-parser reports these names when it resolves them; PHP does so when compiling. */
+    private const INVALID_CLASS_NAMES = [
+        '\\self'            => true,
+        '\\parent'          => true,
+        '\\static'          => true,
+        'namespace\\self'   => true,
+        'namespace\\parent' => true,
+        'namespace\\static' => true,
+    ];
+
     private const DOLLAR = 36;
 
     private const OPENING_PARENTHESIS = 40;
@@ -217,7 +227,7 @@ final class BodySkippingLexer extends Emulative
      *
      * A body matters if it declares something (constants through define(), nested
      * functions, classes) or if it has one of the errors PHP reports when compiling
-     * but php-parser reports when parsing. If in doubt, the body is kept.
+     * but php-parser reports when parsing or resolving names. If in doubt, the body is kept.
      *
      * @param Token[] $tokens
      *
@@ -227,8 +237,10 @@ final class BodySkippingLexer extends Emulative
     {
         // true for each open brace that contains an expression instead of statements
         $braces = [];
-        $matchBraces = [];
         $closedExpression = false;
+        // true for each open parenthesis that contains the condition of a match
+        $parentheses = [];
+        $closedMatchCondition = false;
         $tryCount = 0;
         $handlerCount = 0;
         $isIrrelevant = true;
@@ -244,7 +256,18 @@ final class BodySkippingLexer extends Emulative
 
             switch ($id) {
                 case self::OPENING_BRACE:
-                    $braces[] = isset(self::DYNAMIC_NAME_PREFIXES[$previous]) || isset($matchBraces[$i]);
+                    $braces[] = isset(self::DYNAMIC_NAME_PREFIXES[$previous])
+                        || ($closedMatchCondition === true && $previous === self::CLOSING_PARENTHESIS);
+
+                    break;
+
+                case self::OPENING_PARENTHESIS:
+                    $parentheses[] = $previous === \T_MATCH;
+
+                    break;
+
+                case self::CLOSING_PARENTHESIS:
+                    $closedMatchCondition = \array_pop($parentheses);
 
                     break;
 
@@ -334,9 +357,9 @@ final class BodySkippingLexer extends Emulative
                     break;
 
                 case \T_MATCH:
-                    $brace = self::findBraceBehindParentheses($tokens, self::nextIndex($tokens, $i));
-                    if ($brace !== null) {
-                        $matchBraces[$brace] = true;
+                    if ($previous === \T_PAAMAYIM_NEKUDOTAYIM) {
+                        // "Foo::match()"
+                        $id = \T_STRING;
                     }
 
                     break;
@@ -370,7 +393,8 @@ final class BodySkippingLexer extends Emulative
                 case \T_NAME_QUALIFIED:
                 case \T_NAME_FULLY_QUALIFIED:
                 case \T_NAME_RELATIVE:
-                    if ($mentionsDefine && \str_ends_with(\strtolower($token->text), '\\define')) {
+                    $name = \strtolower($token->text);
+                    if (isset(self::INVALID_CLASS_NAMES[$name]) || ($mentionsDefine && \str_ends_with($name, '\\define'))) {
                         $isIrrelevant = false;
                     }
 
@@ -389,8 +413,13 @@ final class BodySkippingLexer extends Emulative
                 default:
                     // Newer syntax without a token constant in every supported version:
                     // "Arrow functions on the right hand side of |> must be parenthesized",
-                    // and "(void)" is a constant before PHP 8.5 but a cast for php-parser.
-                    if ($token->text === '|>' || ($token->text[0] === '(' && \stripos($token->text, 'void') !== false)) {
+                    // "(void)" is a constant before PHP 8.5 but a cast for php-parser,
+                    // and __PROPERTY__ is an ordinary name before PHP 8.4.
+                    if (
+                        $token->text === '|>'
+                        || ($token->text[0] === '(' && \stripos($token->text, 'void') !== false)
+                        || \strcasecmp($token->text, '__PROPERTY__') === 0
+                    ) {
                         $isIrrelevant = false;
                     }
             }

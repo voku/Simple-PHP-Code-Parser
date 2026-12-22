@@ -33,13 +33,9 @@ final class MemoizingDocBlockFactory implements DocBlockFactoryInterface
 
     private readonly DocContextKeys $contextKeys;
 
-    /** What the wrapped factory uses without a context; one instance has one cache key. */
-    private readonly Context $emptyContext;
-
     public function __construct(private readonly DocBlockFactoryInterface $inner)
     {
         $this->contextKeys = new DocContextKeys();
-        $this->emptyContext = new Context('');
     }
 
     /**
@@ -67,8 +63,7 @@ final class MemoizingDocBlockFactory implements DocBlockFactoryInterface
             return $this->inner->create($docblock, $context, $location);
         }
 
-        $context ??= $this->emptyContext;
-        $key = $this->contextKeys->keyFor($context) . $docblock;
+        $key = ($context === null ? '' : $this->contextKeys->keyFor($context)) . $docblock;
 
         if (isset($this->cache[$key])) {
             return clone $this->cache[$key];

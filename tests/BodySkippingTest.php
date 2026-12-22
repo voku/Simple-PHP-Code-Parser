@@ -49,6 +49,10 @@ final class BodySkippingTest extends TestCase
             'try { try { foo(); } } catch (\Exception $e) {}',
             'Cannot use try without catch or finally',
         ];
+        yield 'fully qualified self' => ['new \self;', "'\\self' is an invalid class name"];
+        yield 'fully qualified parent in a type' => ['$f = fn (\PARENT $x) => 1;', "'\\PARENT' is an invalid class name"];
+        yield 'fully qualified static' => ['\static::foo();', "'\\static' is an invalid class name"];
+        yield 'relative self' => ['$a instanceof namespace\self;', "'\\self' is an invalid class name"];
         yield 'variadic default' => ['$f = function (...$x = []) {};', 'Variadic parameter cannot have a default value'];
     }
 
@@ -61,7 +65,7 @@ final class BodySkippingTest extends TestCase
         if (
             \PHP_VERSION_ID >= 80500
             && !\class_exists(\PhpParser\Node\Expr\BinaryOp\Pipe::class)
-            && \preg_match('/\(void\)|\|>/', $body) === 1
+            && \preg_match('/\(void ?\)|\|>/', $body) === 1
         ) {
             // The complete parse, which is the reference here, does not know these tokens of PHP 8.5.
             self::markTestSkipped('This php-parser version cannot read PHP 8.5 syntax on PHP 8.5.');
@@ -88,6 +92,8 @@ final class BodySkippingTest extends TestCase
         yield 'leading empty long array element' => ['$x = array(, 2);'];
         yield 'alternative array syntax' => ['$x{0};'];
         yield 'alternative array syntax behind a call' => ['$y = foo(){0};'];
+        yield 'alternative array syntax behind a method named match' => ['$y = Foo::match($a){0};'];
+        yield 'alternative array syntax behind a match' => ['$y = match ($a) { 1 => 2 }{0};'];
         yield 'alternative array syntax with a dynamic name' => ['$y = foo(){$a->{"b"}};'];
         yield 'void parameter' => ['$f = function (void $x) {};'];
         yield 'void reference parameter' => ['$f = fn (void &$x) => 1;'];
@@ -99,6 +105,8 @@ final class BodySkippingTest extends TestCase
         yield 'reference as foreach key' => ['foreach ($a as &$b => $c) {}'];
         yield 'void constant or cast' => ['foo((void));'];
         yield 'void cast' => ['(void) foo();'];
+        yield 'void cast with a space' => ['(void ) foo();'];
+        yield 'class named like a magic constant' => ['new __PROPERTY__;'];
         yield 'pipe into arrow function' => ['$x = 1 |> fn ($y) => $y;'];
         yield 'halt compiler' => ['__halt_compiler();'];
     }
@@ -237,6 +245,8 @@ CODE;
         ];
         yield 'dynamic names and strings' => ['<?php function demo() { return "{$a->{"b"}} ${c}" . $d::{"e"}(); }', true];
         yield 'match' => ['<?php function demo() { return match ($a) { 1, 2 => "x", default => match (true) { true => 1 } }; }', true];
+        yield 'match as condition of a match' => ['<?php function demo() { return match (match ($a) { 1 => foo(2) }) { 2 => 3 }; }', true];
+        yield 'names ending like a special class' => ['<?php function demo() { return new \Foo\Self1(\Foo\self::class); }', true];
         yield 'top-level closure' => ['<?php $f = function () { foo(); };', false];
         yield 'abstract method' => ['<?php abstract class T { abstract function a(int $b = (1)); }', false];
         yield 'function constant' => ['<?php class T { const FUNCTION = (1); } if (T::FUNCTION == (1)) { foo(); }', false];

@@ -12,8 +12,8 @@ use phpDocumentor\Reflection\Types\Context;
  * Memoizes single PHPDoc tags.
  *
  * Different docblocks often contain the same tag: "@return void", the parameters of
- * overridden methods, or annotations without a value. Tags are immutable, so docblocks
- * can share them.
+ * overridden methods, or annotations without a value. Each occurrence is an object of its
+ * own because DocBlock::removeTag() compares identities.
  *
  * The cache is bounded like the one of MemoizingDocBlockFactory.
  *
@@ -37,7 +37,7 @@ final class MemoizingTagFactory implements TagFactory
     {
         $key = ($context === null ? '' : $this->contextKeys->keyFor($context)) . $tagLine;
         if (isset($this->cache[$key])) {
-            return $this->cache[$key];
+            return clone $this->cache[$key];
         }
 
         $tag = $this->inner->create($tagLine, $context);
