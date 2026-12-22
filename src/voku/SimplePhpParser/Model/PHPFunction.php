@@ -322,11 +322,14 @@ class PHPFunction extends BasePHPElement
                 $this->returnTypeFromPhpDocResolved = (string)$resolvedReturnTags[0]->getType();
             }
 
+            // Reflection and AST passes read the same docblock: replace, do not append.
+            $throws = [];
             foreach ($resolvedPhpDoc->getTagsByName('throws') as $throwsTag) {
                 if ($throwsTag instanceof Throws) {
-                    $this->throws[] = Utils::normalizePhpType(\ltrim((string)$throwsTag->getType(), '\\')) ?? (string)$throwsTag->getType();
+                    $throws[] = Utils::normalizePhpType(\ltrim((string)$throwsTag->getType(), '\\')) ?? (string)$throwsTag->getType();
                 }
             }
+            $this->throws = $throws;
         } catch (\Exception $e) {
             $tmpErrorMessage = \sprintf('%s:%s | %s', $this->name, $this->line ?? '?', \print_r($e->getMessage(), true));
             $this->parseError[\md5($tmpErrorMessage)] = $tmpErrorMessage;

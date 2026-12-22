@@ -23,6 +23,7 @@ final class Utils
 {
     public const GET_PHP_PARSER_VALUE_FROM_NODE_HELPER = '!!!_SIMPLE_PHP_CODE_PARSER_HELPER_!!!';
     private const MAX_BROKEN_PHPDOC_RECOVERY_ATTEMPTS = 32;
+    private const MAX_PHPDOC_TYPE_CACHE_ENTRIES = 2048;
 
     /**
      * @param array<mixed> $arr
@@ -105,11 +106,13 @@ final class Utils
                 ) {
                     $exprTmp = $node->value->expr;
                     if (\property_exists($exprTmp, 'value')) {
-                        if ($node->value instanceof UnaryMinus) {
+                        if (
+                            $node->value instanceof UnaryMinus
+                            &&
+                            (\is_int($exprTmp->value) || \is_float($exprTmp->value))
+                        ) {
                             return -$exprTmp->value;
                         }
-
-                        return $exprTmp->value;
                     }
                 }
 
@@ -120,6 +123,13 @@ final class Utils
                     &&
                     $node->value->name
                 ) {
+                    if ($node->value instanceof Expr\ConstFetch) {
+                        $constantValue = self::getPhpParserValueFromNode($node->value, $classStr, $parserContainer);
+                        if ($constantValue !== self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
+                            return $constantValue;
+                        }
+                    }
+
                     if ($node->value->name instanceof \PhpParser\Node\Name) {
                         $value = $node->value->name->toString();
                     } else {
@@ -127,6 +137,12 @@ final class Utils
                     }
                     return $value === 'null' ? null : $value;
                 }
+
+                // Never hand out AST nodes as values: evaluate the expression, or
+                // report it as unresolvable.
+                return $node->value instanceof Expr
+                    ? self::getPhpParserValueFromNode($node->value, $classStr, $parserContainer)
+                    : self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
             }
 
             /**
@@ -142,15 +158,32 @@ final class Utils
                     continue;
                 }
 
-                $defaultValue[] = self::getPhpParserValueFromNode($item->value, $classStr, $parserContainer);
+                $value = self::getPhpParserValueFromNode($item->value, $classStr, $parserContainer);
+                $key = $item->key === null
+                    ? null
+                    : self::getPhpParserValueFromNode($item->key, $classStr, $parserContainer);
+
+                if ($key === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER || (!\is_int($key) && !\is_string($key))) {
+                    if (\array_key_exists(\PHP_INT_MAX, $defaultValue)) {
+                        // PHP itself rejects appending after the largest key.
+                        return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+                    }
+
+                    $defaultValue[] = $value;
+                } else {
+                    $defaultValue[$key] = $value;
+                }
             }
 
             return $defaultValue;
         }
 
         if ($node instanceof \PhpParser\Node\Expr\ClassConstFetch) {
-            \assert($node->class instanceof \PhpParser\Node\Name);
-            \assert($node->name instanceof \PhpParser\Node\Identifier);
+            // `(FOO)::BAR` and `Foo::{$name}` parse fine but have no static name.
+            if (!$node->class instanceof Name || !$node->name instanceof \PhpParser\Node\Identifier) {
+                return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+            }
+
             $className = $node->class->toString();
             $constantName = $node->name->name;
 
@@ -203,12 +236,71 @@ final class Utils
             }
 
             $constantNameTmp = '\\' . $nameStr;
-            if (\defined($constantNameTmp)) {
+            if (
+                \defined($constantNameTmp)
+                &&
+                (
+                    $parserContainer === null
+                    || $parserContainer->options()->reflectionEnrichment
+                    || self::isPredefinedConstant($nameStr)
+                )
+            ) {
                 return \constant($constantNameTmp);
             }
         }
 
+        if (self::isConstantOperation($node)) {
+            $evaluator = new ConstExprEvaluator(
+                static function (Expr $operand) use ($classStr, $parserContainer): mixed {
+                    // An operation arriving here is one the evaluator does not support.
+                    $value = self::isConstantOperation($operand)
+                        ? self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER
+                        : self::getPhpParserValueFromNode($operand, $classStr, $parserContainer);
+                    if ($value === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
+                        throw new ConstExprEvaluationException('Unresolved operand');
+                    }
+
+                    return $value;
+                }
+            );
+
+            try {
+                return $evaluator->evaluateSilently($node);
+            } catch (ConstExprEvaluationException) {
+                return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+            }
+        }
+
         return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+    }
+
+    /**
+     * Whether PHP or an extension defines the constant, not the code running in this process.
+     */
+    private static function isPredefinedConstant(string $name): bool
+    {
+        static $predefined = null;
+        if ($predefined === null) {
+            $constants = \get_defined_constants(true);
+            unset($constants['user']);
+            $predefined = \array_merge(...\array_values($constants));
+        }
+
+        return \array_key_exists($name, $predefined);
+    }
+
+    /**
+     * @phpstan-assert-if-true =Expr $node
+     */
+    private static function isConstantOperation(\PhpParser\Node $node): bool
+    {
+        return $node instanceof UnaryMinus
+            || $node instanceof Expr\UnaryPlus
+            || $node instanceof Expr\BooleanNot
+            || $node instanceof Expr\BitwiseNot
+            || $node instanceof Expr\BinaryOp
+            || $node instanceof Expr\Ternary
+            || $node instanceof Expr\ArrayDimFetch;
     }
 
     public static function normalizePhpType(string $type_string, bool $sort = false): ?string
@@ -492,14 +584,29 @@ final class Utils
 
     public static function modernPhpdocTokens(string $input): \PHPStan\PhpDocParser\Parser\TokenIterator
     {
-        static $LAXER = null;
+        static $lastInput = null;
+        static $lastTokens = [];
 
-        if ($LAXER === null) {
-            $config = new \PHPStan\PhpDocParser\ParserConfig([]);
-            $LAXER = new \PHPStan\PhpDocParser\Lexer\Lexer($config);
+        // Every parameter of a function tokenizes the same docblock again.
+        if ($lastInput === $input) {
+            return new \PHPStan\PhpDocParser\Parser\TokenIterator($lastTokens);
         }
 
-        return new \PHPStan\PhpDocParser\Parser\TokenIterator($LAXER->tokenize($input));
+        $lastTokens = self::tokenizePhpdoc($input);
+        $lastInput = $input;
+
+        return new \PHPStan\PhpDocParser\Parser\TokenIterator($lastTokens);
+    }
+
+    /**
+     * @return list<array{string, int, int}>
+     */
+    private static function tokenizePhpdoc(string $input): array
+    {
+        static $lexer = null;
+        $lexer ??= new \PHPStan\PhpDocParser\Lexer\Lexer(new \PHPStan\PhpDocParser\ParserConfig([]));
+
+        return $lexer->tokenize($input);
     }
 
     /**
@@ -507,7 +614,22 @@ final class Utils
      */
     public static function modernPhpdoc(string $input): string
     {
-        return self::parseModernPhpdocTokens(self::modernPhpdocTokens($input));
+        static $cache = [];
+
+        if (isset($cache[$input])) {
+            return $cache[$input];
+        }
+
+        // Do not go through modernPhpdocTokens(): that would evict the current docblock.
+        $result = self::parseModernPhpdocTokens(
+            new \PHPStan\PhpDocParser\Parser\TokenIterator(self::tokenizePhpdoc($input))
+        );
+
+        if (\count($cache) >= self::MAX_PHPDOC_TYPE_CACHE_ENTRIES) {
+            $cache = [];
+        }
+
+        return $cache[$input] = $result;
     }
 
     public static function recoverBrokenPhpdocType(string $input): ?string

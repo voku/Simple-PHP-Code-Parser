@@ -28,8 +28,16 @@ final class MemoizingDocBlockFactory implements DocBlockFactoryInterface
     /** @var array<string, DocBlock> */
     private array $cache = [];
 
+    /**
+     * Contexts are immutable and shared by all declarations of one namespace block.
+     *
+     * @var \WeakMap<Context, string>
+     */
+    private \WeakMap $contextKeys;
+
     public function __construct(private readonly DocBlockFactoryInterface $inner)
     {
+        $this->contextKeys = new \WeakMap();
     }
 
     /**
@@ -48,7 +56,8 @@ final class MemoizingDocBlockFactory implements DocBlockFactoryInterface
 
         $key = $docblock;
         if ($context !== null) {
-            $key = $context->getNamespace() . "\0" . \serialize($context->getNamespaceAliases()) . "\0" . $docblock;
+            $this->contextKeys[$context] ??= $context->getNamespace() . "\0" . \serialize($context->getNamespaceAliases()) . "\0";
+            $key = $this->contextKeys[$context] . $docblock;
         }
 
         if (isset($this->cache[$key])) {

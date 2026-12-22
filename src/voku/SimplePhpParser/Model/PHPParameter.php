@@ -303,8 +303,10 @@ class PHPParameter extends BasePHPElement
                 }
             }
 
-            $parsedParamTags = $phpDoc->getTagsByName('psalm-param')
-                               + $phpDoc->getTagsByName('phpstan-param');
+            $parsedParamTags = \array_merge(
+                $phpDoc->getTagsByName('psalm-param'),
+                $phpDoc->getTagsByName('phpstan-param')
+            );
 
             if (!empty($parsedParamTags)) {
                 foreach ($parsedParamTags as $parsedParamTag) {

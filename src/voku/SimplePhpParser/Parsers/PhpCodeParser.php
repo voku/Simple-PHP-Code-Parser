@@ -159,7 +159,7 @@ final class PhpCodeParser
             throw new \RuntimeException(self::formatParseErrors($errorHandler));
         }
 
-        self::resolveAst($parsedCode, $errorHandler);
+        self::resolveAst($parsedCode, $errorHandler, new AstPreparationVisitor(), true);
 
         if ($errorHandler->getErrors() !== []) {
             throw new \RuntimeException(self::formatParseErrors($errorHandler));
@@ -326,11 +326,12 @@ final class PhpCodeParser
         );
         $partitions = self::partitionPhpCodes($phpCodes, $workerCount);
         $fileOrder = [];
-        foreach ($phpCodes as $position => $codeAndFileName) {
+        foreach ($phpCodes as $codeAndFileName) {
             if ($codeAndFileName['fileName'] !== null) {
                 $fileOrder[$codeAndFileName['fileName']] = \count($fileOrder);
             }
         }
+        $inputOrder = \array_flip(\array_keys($phpCodes));
 
         try {
             $suffix = \bin2hex(\random_bytes(8));
@@ -371,8 +372,9 @@ final class PhpCodeParser
                         $workerContainer = new ParserContainer($options);
                         $workerVisitor = new ASTVisitor($workerContainer);
                         $errors = [];
+                        $positions = [];
 
-                        foreach ($partition as $codeAndFileName) {
+                        foreach ($partition as $key => $codeAndFileName) {
                             $response = self::process(
                                 $codeAndFileName['content'],
                                 $codeAndFileName['fileName'],
@@ -381,13 +383,16 @@ final class PhpCodeParser
                             );
 
                             if ($response instanceof ParserErrorHandler) {
-                                $errors[] = $response;
+                                $errors[$inputOrder[$key]] = $response;
                             }
+
+                            $workerContainer->recordFirstPositions($positions, $inputOrder[$key]);
                         }
 
                         $payload = \serialize([
                             'container' => $workerContainer,
                             'errors'    => $errors,
+                            'positions' => $positions,
                         ]);
                         \file_put_contents($resultFile, $payload, \LOCK_EX);
                     } catch (\Throwable) {
@@ -424,7 +429,8 @@ final class PhpCodeParser
             /**
              * @var list<array{
              *     container: ParserContainer,
-             *     errors: list<ParserErrorHandler>
+             *     errors: array<int, ParserErrorHandler>,
+             *     positions: array<string, array<array-key, array{int, int}>>
              * }> $workerResults
              */
             $workerResults = [];
@@ -438,9 +444,10 @@ final class PhpCodeParser
                 $decoded = \unserialize($payload, ['allowed_classes' => true]);
                 if (
                     !\is_array($decoded)
-                    || !isset($decoded['container'], $decoded['errors'])
+                    || !isset($decoded['container'], $decoded['errors'], $decoded['positions'])
                     || !$decoded['container'] instanceof ParserContainer
                     || !\is_array($decoded['errors'])
+                    || !\is_array($decoded['positions'])
                 ) {
                     return false;
                 }
@@ -451,26 +458,25 @@ final class PhpCodeParser
                     }
                 }
 
-                /** @var array{container: ParserContainer, errors: list<ParserErrorHandler>} $decoded */
+                /** @var array{container: ParserContainer, errors: array<int, ParserErrorHandler>, positions: array<string, array<array-key, array{int, int}>>} $decoded */
                 $workerResults[] = $decoded;
             }
 
+            $errors = [];
             foreach ($workerResults as $workerResult) {
-                $source = $workerResult['container'];
-
-                $parserContainer->setTraits($source->getTraits());
-                $parserContainer->setClasses($source->getClasses());
-                $parserContainer->setInterfaces($source->getInterfaces());
-                $parserContainer->setEnums($source->getEnums());
-                $parserContainer->setConstants($source->getConstants());
-                $parserContainer->setFunctions($source->getFunctions());
-
-                foreach ($workerResult['errors'] as $error) {
-                    $parserContainer->setParseError($error);
-                }
+                $errors += $workerResult['errors'];
             }
 
-            $parserContainer->restoreFileOrder($fileOrder);
+            \ksort($errors);
+            foreach ($errors as $error) {
+                $parserContainer->setParseError($error);
+            }
+
+            $parserContainer->mergeWorkerResults(
+                \array_column($workerResults, 'container'),
+                \array_column($workerResults, 'positions'),
+                $fileOrder
+            );
             self::rebindParserContainerModels($parserContainer);
 
             return true;
@@ -660,17 +666,24 @@ final class PhpCodeParser
             return $errorHandler;
         }
 
-        $candidates = self::resolveAst($parsedCode, $errorHandler);
+        $preparation = new AstPreparationVisitor(true);
+        self::resolveAst($parsedCode, $errorHandler, $preparation);
 
         $visitor->fileName = $fileName;
 
-        // Pass 2: extract model objects from the already-resolved AST. Only the
-        // nodes recorded during pass 1 can matter, so no second tree walk.
-        foreach ($candidates as $candidate) {
-            $visitor->enterNode($candidate);
+        try {
+            // Pass 2: extract model objects from the already-resolved AST. Only the
+            // nodes recorded during pass 1 can matter, so no second tree walk.
+            foreach ($preparation->getCandidates() as $candidate) {
+                $visitor->enterNode($candidate);
+            }
+        } finally {
+            $preparation->releaseParentLinks();
         }
 
-        return $parserContainer;
+        // The parser recovers from many syntax errors. The models of such a partial
+        // AST are kept, but the caller has to learn that the source was broken.
+        return $errorHandler->hasErrors() ? $errorHandler : $parserContainer;
     }
 
     /**
@@ -678,24 +691,35 @@ final class PhpCodeParser
      */
     private static function parseAst(string $phpCode, ParserErrorHandler $errorHandler): ?array
     {
-        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        // Building a parser includes building its token map, which costs more than
+        // parsing a small file. Parsers carry no state from one parse() to the next.
+        static $parser = null;
+        $parser ??= (new ParserFactory())->createForNewestSupportedVersion();
 
-        return $parser->parse($phpCode, $errorHandler);
+        try {
+            return $parser->parse($phpCode, $errorHandler);
+        } finally {
+            // The parser keeps the tokens of its last input alive, which take about
+            // a hundred times the size of the source. Replace them with nothing.
+            $parser->parse('', new ParserErrorHandler());
+        }
     }
 
     /**
      * @param array<int, \PhpParser\Node> $parsedCode
      *
-     * @return \PhpParser\Node[] the nodes ASTVisitor reacts to, in traversal order
-     *
      * @phpstan-impure it reports parse errors through $errorHandler
      */
-    private static function resolveAst(array $parsedCode, ParserErrorHandler $errorHandler): array
-    {
+    private static function resolveAst(
+        array $parsedCode,
+        ParserErrorHandler $errorHandler,
+        AstPreparationVisitor $preparation,
+        bool $keepOriginals = false
+    ): void {
         $nameResolver = new NameResolver(
             $errorHandler,
             [
-                'preserveOriginalNames' => true,
+                'preserveOriginalNames' => $keepOriginals,
             ]
         );
 
@@ -703,13 +727,10 @@ final class PhpCodeParser
         // extraction. ASTVisitor reads class members eagerly when it enters a
         // class-like node, so a single traversal would resolve their types too
         // late.
-        $preparation = new AstPreparationVisitor();
         $traverser = new NodeTraverser();
         $traverser->addVisitor($preparation);
         $traverser->addVisitor($nameResolver);
         $traverser->traverse($parsedCode);
-
-        return $preparation->getCandidates();
     }
 
     private static function formatParseErrors(ParserErrorHandler $errorHandler): string
@@ -780,8 +801,8 @@ final class PhpCodeParser
         }
         unset($interface);
 
-        $classesTmp = &$parserContainer->getClassesByReference();
-        foreach ($classesTmp as &$classTmp) {
+        $classesTmp = $parserContainer->getClasses();
+        foreach ($classesTmp as $classTmp) {
             $classTmp->interfaces = Utils::flattenArray(
                 $visitor->combineImplementedInterfaces($classTmp),
                 false
@@ -794,36 +815,41 @@ final class PhpCodeParser
                 $parserContainer
             );
         }
-        unset($classTmp);
 
         if ($pathTmp) {
             $classesTmp2 = &$parserContainer->getClassesByReference();
             foreach ($classesTmp2 as $classKey => $classTmp2) {
                 foreach ($classTmp2->constants as $constantKey => $constant) {
-                    if ($constant->file && \strpos($constant->file, $pathTmp) === false) {
+                    if ($constant->file && !self::isInsidePath($constant->file, $pathTmp)) {
                         unset($classTmp2->constants[$constantKey]);
                     }
                 }
 
                 foreach ($classTmp2->properties as $propertyKey => $property) {
-                    if ($property->file && \strpos($property->file, $pathTmp) === false) {
+                    if ($property->file && !self::isInsidePath($property->file, $pathTmp)) {
                         unset($classTmp2->properties[$propertyKey]);
                     }
                 }
 
                 foreach ($classTmp2->methods as $methodKey => $method) {
-                    if ($method->file && \strpos($method->file, $pathTmp) === false) {
+                    if ($method->file && !self::isInsidePath($method->file, $pathTmp)) {
                         unset($classTmp2->methods[$methodKey]);
                     }
                 }
 
-                if ($classTmp2->file && \strpos($classTmp2->file, $pathTmp) === false) {
+                if ($classTmp2->file && !self::isInsidePath($classTmp2->file, $pathTmp)) {
                     unset($classesTmp2[$classKey]);
                 }
             }
         }
 
         return $parserContainer;
+    }
+
+    private static function isInsidePath(string $file, string $directory): bool
+    {
+        // Compare with the trailing separator, otherwise "/lib" also covers "/lib2".
+        return \str_starts_with($file, \rtrim($directory, '/\\') . \DIRECTORY_SEPARATOR);
     }
 
     /**

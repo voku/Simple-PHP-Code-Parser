@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace voku\SimplePhpParser\Parsers\Helper;
 
+use voku\SimplePhpParser\Model\BasePHPClass;
 use voku\SimplePhpParser\Model\PHPClass;
 use voku\SimplePhpParser\Model\PHPConst;
 use voku\SimplePhpParser\Model\PHPEnum;
@@ -13,6 +14,8 @@ use voku\SimplePhpParser\Model\PHPTrait;
 
 class ParserContainer
 {
+    private const COLLECTIONS = ['traits', 'classes', 'interfaces', 'enums', 'constants', 'functions'];
+
     /**
      * @var \voku\SimplePhpParser\Model\PHPConst[]
      *
@@ -286,32 +289,62 @@ class ParserContainer
     }
 
     /**
-     * Restore source-file insertion order after parallel worker aggregation.
+     * Merge parallel worker results into what a sequential run produces: when several
+     * files declare the same name, the last declaration wins but keeps the position of
+     * the first one.
      *
-     * @param array<string, int> $fileOrder
+     * @param list<self>                                            $sources
+     * @param list<array<string, array<array-key, array{int, int}>>> $positions first declaration (file index, index within the file)
+     *                                                                         per source, collection and name
+     * @param array<string, int>                                    $fileOrder
      *
      * @internal
      */
-    public function restoreFileOrder(array $fileOrder): void
+    public function mergeWorkerResults(array $sources, array $positions, array $fileOrder): void
     {
-        $sort = static function (array &$elements) use ($fileOrder): void {
-            \uasort(
-                $elements,
-                static function ($left, $right) use ($fileOrder): int {
-                    $leftPosition = $left->file !== null ? ($fileOrder[$left->file] ?? \PHP_INT_MAX) : \PHP_INT_MAX;
-                    $rightPosition = $right->file !== null ? ($fileOrder[$right->file] ?? \PHP_INT_MAX) : \PHP_INT_MAX;
+        foreach (self::COLLECTIONS as $collection) {
+            $merged = [];
+            $first = [];
+            foreach ($sources as $index => $source) {
+                foreach ($source->{$collection} as $name => $element) {
+                    $position = $positions[$index][$collection][$name] ?? [\PHP_INT_MAX, 0];
+                    $first[$name] = isset($first[$name]) ? \min($first[$name], $position) : $position;
 
-                    return $leftPosition <=> $rightPosition;
+                    if (
+                        !isset($merged[$name])
+                        || ($fileOrder[$merged[$name]->file ?? ''] ?? -1) <= ($fileOrder[$element->file ?? ''] ?? -1)
+                    ) {
+                        $merged[$name] = $element;
+                    }
                 }
-            );
-        };
+            }
 
-        $sort($this->traits);
-        $sort($this->classes);
-        $sort($this->interfaces);
-        $sort($this->enums);
-        $sort($this->constants);
-        $sort($this->functions);
+            \asort($first);
+            foreach (\array_keys($first) as $name) {
+                $this->{$collection}[$name] = $merged[$name];
+            }
+        }
+    }
+
+    /**
+     * Record where names that are new since the last call were declared first.
+     *
+     * @param array<string, array<array-key, array{int, int}>> $positions
+     *
+     * @internal
+     */
+    public function recordFirstPositions(array &$positions, int $fileIndex): void
+    {
+        foreach (self::COLLECTIONS as $collection) {
+            $known = \count($positions[$collection] ?? []);
+            if (\count($this->{$collection}) === $known) {
+                continue;
+            }
+
+            foreach (\array_slice(\array_keys($this->{$collection}), $known) as $index => $name) {
+                $positions[$collection][$name] = [$fileIndex, $index];
+            }
+        }
     }
 
     public function addException(\Exception $exception): void
@@ -328,7 +361,33 @@ class ParserContainer
 
     public function addClass(PHPClass $class): void
     {
-        $this->classes[$class->name ?: \md5(\serialize($class))] = $class;
+        $this->classes[$class->name ?: self::anonymousKey($class, $this->classes)] = $class;
+    }
+
+    /**
+     * Key for a class-like without a name, derived from where it is declared.
+     *
+     * Do not serialize the model here: it references this container, so that would
+     * serialize everything parsed so far for each anonymous class.
+     *
+     * @param array<string, BasePHPClass> $existing
+     */
+    private static function anonymousKey(BasePHPClass $element, array $existing): string
+    {
+        $key = \hash('sha256', \implode("\0", [
+            $element::class,
+            $element->file ?? '',
+            $element->line ?? '',
+            $element->startFilePos ?? '',
+            $element->endFilePos ?? '',
+        ]));
+
+        // Several elements can share a position when the lexer exposes only lines.
+        while (isset($existing[$key])) {
+            $key = \hash('sha256', $key);
+        }
+
+        return $key;
     }
 
     /**
@@ -351,7 +410,7 @@ class ParserContainer
 
     public function addTrait(PHPTrait $trait): void
     {
-        $this->traits[$trait->name ?: \md5(\serialize($trait))] = $trait;
+        $this->traits[$trait->name ?: self::anonymousKey($trait, $this->traits)] = $trait;
     }
 
     /**
@@ -374,7 +433,7 @@ class ParserContainer
 
     public function addInterface(PHPInterface $interface): void
     {
-        $this->interfaces[$interface->name ?: \md5(\serialize($interface))] = $interface;
+        $this->interfaces[$interface->name ?: self::anonymousKey($interface, $this->interfaces)] = $interface;
     }
 
     /**
@@ -397,7 +456,7 @@ class ParserContainer
 
     public function addEnum(PHPEnum $enum): void
     {
-        $this->enums[$enum->name ?: \md5(\serialize($enum))] = $enum;
+        $this->enums[$enum->name ?: self::anonymousKey($enum, $this->enums)] = $enum;
     }
 
     /**
