@@ -34,7 +34,7 @@ final class PHPEnumCase extends BasePHPElement
         $this->name = $node->name->toString();
 
         if ($node->expr !== null) {
-            $value = Utils::getPhpParserValueFromNode($node->expr);
+            $value = Utils::getPhpParserValueFromNode($node->expr, null, $this->parserContainer);
             if ($value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
                 $this->value = $value;
             }

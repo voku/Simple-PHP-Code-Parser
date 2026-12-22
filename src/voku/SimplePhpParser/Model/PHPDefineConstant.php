@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace voku\SimplePhpParser\Model;
 
+use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\FuncCall;
 use voku\SimplePhpParser\Parsers\Helper\Utils;
 
@@ -40,8 +41,11 @@ class PHPDefineConstant extends PHPConst
 
         $this->name = $constName;
 
-        // @phpstan-ignore argument.type
-        $this->value = Utils::getPhpParserValueFromNode($node->args[1]);
+        $valueNode = $node->args[1] ?? null;
+        $value = $valueNode instanceof Arg
+            ? Utils::getPhpParserValueFromNode($valueNode, null, $this->parserContainer)
+            : null;
+        $this->value = $value === Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER ? null : $value;
 
         $this->type = Utils::normalizePhpType(\gettype($this->value));
 

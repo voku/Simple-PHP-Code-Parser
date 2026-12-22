@@ -76,25 +76,28 @@ trait PHPDocElement
                 $phpDoc = DocFactoryProvider::getDocFactory()->create((string)$docComment->getText());
 
                 $tags = $phpDoc->getTags();
+                $tagsByName = [];
                 foreach ($tags as $tag) {
-                    $this->tagNames[$tag->getName()] = $tag->render();
+                    $tagName = $tag->getName();
+                    $this->tagNames[$tagName] = $tag->render();
+                    $tagsByName[$tagName][] = $tag;
                 }
 
-                $this->linkTags = $phpDoc->getTagsByName('link');
-                $this->seeTags = $phpDoc->getTagsByName('see');
-                $this->sinceTags = $phpDoc->getTagsByName('since');
-                $this->deprecatedTags = $phpDoc->getTagsByName('deprecated');
-                $this->metaTags = $phpDoc->getTagsByName('meta');
-                $this->internalTags = $phpDoc->getTagsByName('internal');
-                $this->removedTags = $phpDoc->getTagsByName('removed');
+                $this->linkTags = $tagsByName['link'] ?? [];
+                $this->seeTags = $tagsByName['see'] ?? [];
+                $this->sinceTags = $tagsByName['since'] ?? [];
+                $this->deprecatedTags = $tagsByName['deprecated'] ?? [];
+                $this->metaTags = $tagsByName['meta'] ?? [];
+                $this->internalTags = $tagsByName['internal'] ?? [];
+                $this->removedTags = $tagsByName['removed'] ?? [];
 
-                $this->hasLinkTag = $phpDoc->hasTag('link');
-                $this->hasSeeTag = $phpDoc->hasTag('see');
-                $this->hasSinceTag = $phpDoc->hasTag('since');
-                $this->hasDeprecatedTag = $phpDoc->hasTag('deprecated');
-                $this->hasMetaTag = $phpDoc->hasTag('meta');
-                $this->hasInternalTag = $phpDoc->hasTag('internal');
-                $this->hasRemovedTag = $phpDoc->hasTag('removed');
+                $this->hasLinkTag = $this->linkTags !== [];
+                $this->hasSeeTag = $this->seeTags !== [];
+                $this->hasSinceTag = $this->sinceTags !== [];
+                $this->hasDeprecatedTag = $this->deprecatedTags !== [];
+                $this->hasMetaTag = $this->metaTags !== [];
+                $this->hasInternalTag = $this->internalTags !== [];
+                $this->hasRemovedTag = $this->removedTags !== [];
             } catch (\Exception $e) {
                 $tmpErrorMessage = $this->name . ':' . ($this->line ?? '?') . ' | ' . \print_r($e->getMessage(), true);
                 $this->parseError[\md5($tmpErrorMessage)] = $tmpErrorMessage;

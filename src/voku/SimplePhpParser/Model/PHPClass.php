@@ -435,9 +435,12 @@ class PHPClass extends BasePHPClass
         try {
             $phpDoc = DocFactoryProvider::getDocFactory()->create($docComment);
 
-            $parsedPropertyTags = $phpDoc->getTagsByName('property')
-                               + $phpDoc->getTagsByName('property-read')
-                               + $phpDoc->getTagsByName('property-write');
+            // The lists share their numeric keys, so "+" would drop tags.
+            $parsedPropertyTags = \array_merge(
+                $phpDoc->getTagsByName('property'),
+                $phpDoc->getTagsByName('property-read'),
+                $phpDoc->getTagsByName('property-write')
+            );
 
             if (!empty($parsedPropertyTags)) {
                 foreach ($parsedPropertyTags as $parsedPropertyTag) {

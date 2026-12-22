@@ -37,11 +37,20 @@ final class ASTVisitor extends NodeVisitorAbstract
     private ParserContainer $parserContainer;
 
     /**
+     * Constants are visited after their class and are attached by class name,
+     * which anonymous classes do not have.
+     *
+     * @var \WeakMap<Class_, PHPClass>
+     */
+    private \WeakMap $anonymousClasses;
+
+    /**
      * @param \voku\SimplePhpParser\Parsers\Helper\ParserContainer $parserContainer
      */
     public function __construct(ParserContainer $parserContainer)
     {
         $this->parserContainer = $parserContainer;
+        $this->anonymousClasses = new \WeakMap();
     }
 
     /**
@@ -69,6 +78,11 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $this->propagateFileName($constant);
                 if ($constant->parentName === null) {
                     $this->parserContainer->addConstant($constant);
+                } elseif ($constant->parentName === '') {
+                    $classNode = $node->getAttribute('parent')?->getAttribute('parent');
+                    if ($classNode instanceof Class_ && isset($this->anonymousClasses[$classNode])) {
+                        $this->anonymousClasses[$classNode]->constants[$constant->name] = $constant;
+                    }
                 } elseif (($phpCodeParentConstantName = $this->parserContainer->getClass($constant->parentName)) !== null) {
                     $phpCodeParentConstantName->constants[$constant->name] = $constant;
                 } elseif (($enum = $this->parserContainer->getEnum($constant->parentName)) !== null) {
@@ -92,7 +106,14 @@ final class ASTVisitor extends NodeVisitorAbstract
                 if (
                     $node->name instanceof Node\Name
                     &&
-                    $node->name->toString() === 'define'
+                    \strtolower($node->name->toString()) === 'define'
+                    &&
+                    // define(...$args) and define(...) name no constant
+                    ($node->args[0] ?? null) instanceof Node\Arg
+                    &&
+                    !$node->args[0]->unpack
+                    &&
+                    ($node->args[1] ?? null) instanceof Node\Arg
                 ) {
                     $constant = new PHPDefineConstant($this->parserContainer);
                     $constant->file = $this->fileName;
@@ -130,6 +151,9 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $class = $class->readObjectFromPhpNode($node);
                 $this->propagateFileName($class);
                 $this->parserContainer->addClass($class);
+                if ($class->name === '') {
+                    $this->anonymousClasses[$node] = $class;
+                }
 
                 break;
 

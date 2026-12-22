@@ -1,0 +1,289 @@
+<?php
+
+declare(strict_types=1);
+
+namespace voku\tests;
+
+use PHPUnit\Framework\TestCase;
+use voku\SimplePhpParser\Parsers\Helper\ParserContainer;
+use voku\SimplePhpParser\Parsers\Helper\ParserOptions;
+use voku\SimplePhpParser\Parsers\PhpCodeParser;
+
+/**
+ * @internal
+ */
+final class ParserCorrectnessRegressionTest extends TestCase
+{
+    public function testAllPropertyTagKindsAreKept(): void
+    {
+        foreach (['class' => 'getClasses', 'trait' => 'getTraits'] as $kind => $getter) {
+            $models = $this->parse("<?php
+                /**
+                 * @property int \$a
+                 * @property-read int \$b
+                 * @property-write int \$c
+                 */
+                {$kind} Tagged {}")->{$getter}();
+
+            static::assertSame(['a', 'b', 'c'], \array_keys($models['Tagged']->properties), $kind);
+        }
+    }
+
+    public function testPsalmAndPhpstanParamTagsAreBothRead(): void
+    {
+        $method = $this->parse('<?php class A {
+            /**
+             * @psalm-param list<int> $a
+             * @phpstan-param list<string> $b
+             */
+            function f($a, $b) {}
+        }')->getClass('A')?->methods['f'];
+
+        static::assertSame('list<int>', $method?->parameters['a']->typeFromPhpDocExtended);
+        static::assertSame('list<string>', $method->parameters['b']->typeFromPhpDocExtended);
+    }
+
+    public function testThrowsAreNotRepeatedByReflectionEnrichment(): void
+    {
+        $method = PhpCodeParser::getFromFile(__FILE__)->getClass(self::class)?->methods['throwing'];
+
+        static::assertSame(['RuntimeException', 'LogicException'], $method?->throws);
+    }
+
+    /**
+     * @throws \RuntimeException
+     * @throws \LogicException
+     */
+    public function throwing(): void
+    {
+    }
+
+    public function testAnonymousClassesKeepTheirConstantsAndStableKeys(): void
+    {
+        $source = '<?php $x = new class { const A = 1; }; $y = new class { const B = 2; }; $z = new class { const B = 2; };';
+        $classes = $this->parse($source)->getClasses();
+
+        static::assertSame(
+            [['A'], ['B'], ['B']],
+            \array_map(static fn ($class): array => \array_keys($class->constants), \array_values($classes))
+        );
+        static::assertSame(\array_keys($classes), \array_keys($this->parse($source)->getClasses()));
+    }
+
+    public function testRecoveredSyntaxErrorsAreReportedAndModelsAreKept(): void
+    {
+        $container = $this->parse('<?php class Broken { function a() { $x = ; } function b() {} }');
+
+        static::assertCount(1, $container->getParseErrors());
+        static::assertSame(['a', 'b'], \array_keys($container->getClasses()['Broken']->methods));
+    }
+
+    public function testConstantValuesAreNeverAstNodes(): void
+    {
+        $constants = $this->parse('<?php
+            const SUM = 1 + 2;
+            const LIST_ = [1, 2];
+            const NOT = !true;
+            const INVERTED = ~1;
+            const UNKNOWN = 1 + SOME_UNDEFINED_CONSTANT;
+            define("NEGATIVE", -1);
+            define("MAP", ["a" => -1]);
+            define("CALL", foo());
+            DEFINE("FLAG", true);
+            const LIMIT = PHP_INT_MAX;
+        ')->getConstants();
+
+        static::assertSame(
+            [
+                'SUM'      => 3,
+                'LIST_'    => [1, 2],
+                'NOT'      => false,
+                'INVERTED' => ~1,
+                'UNKNOWN'  => null,
+                'NEGATIVE' => -1,
+                'MAP'      => ['a' => -1],
+                'FLAG'     => true,
+                'LIMIT'    => \PHP_INT_MAX,
+            ],
+            \array_diff_key(\array_map(static fn ($constant) => $constant->value, $constants), ['CALL' => true])
+        );
+        static::assertIsNotObject($constants['CALL']->value);
+        static::assertSame('array', $constants['MAP']->type);
+    }
+
+    public function testConstantExpressionDefaults(): void
+    {
+        $class = $this->parse('<?php class A {
+            public $property = -1;
+            function f($a = -1, $b = [1, -2], $c = ["k" => ["n" => 1.5]], $d = "a" . "b", $e = -self::X, $f = (FOO)::BAR) {}
+        }')->getClass('A');
+
+        static::assertNotNull($class);
+        static::assertSame(-1, $class->properties['property']->defaultValue);
+        static::assertSame('int', $class->properties['property']->typeFromDefaultValue);
+        static::assertSame(
+            ['a' => -1, 'b' => [1, -2], 'c' => ['k' => ['n' => 1.5]], 'd' => 'ab', 'e' => null, 'f' => null],
+            \array_map(static fn ($parameter) => $parameter->defaultValue, $class->methods['f']->parameters)
+        );
+    }
+
+    public function testArrayAppendAfterLargestKeyIsUnresolved(): void
+    {
+        $class = $this->parse('<?php class A { public $p = [' . \PHP_INT_MAX . ' => 1, 2]; public $q = 1; }')->getClass('A');
+
+        static::assertNull($class?->properties['p']->defaultValue);
+        static::assertSame(1, $class->properties['q']->defaultValue);
+    }
+
+    public function testAstOnlyDoesNotReadConstantsOfTheHostProcess(): void
+    {
+        $name = 'HOST_CONSTANT_' . \bin2hex(\random_bytes(6));
+        \define($name, 'host-value');
+
+        $source = "<?php const A = [{$name}, E_ALL]; const B = 'x' . {$name}; const C = {$name};";
+        $constants = \array_map(static fn ($constant) => $constant->value, $this->parse($source)->getConstants());
+
+        static::assertStringNotContainsString('host-value', \json_encode($constants, \JSON_THROW_ON_ERROR));
+        static::assertSame(\E_ALL, $constants['A'][1]);
+        static::assertSame('host-value', PhpCodeParser::getFromString($source)->getConstants()['C']->value);
+    }
+
+    public function testEnumCasesWithConstantExpressions(): void
+    {
+        $enum = $this->parse('<?php enum E: int { case A = -1; case B = 1 << 3; }')->getEnum('E');
+
+        static::assertSame(['A' => -1, 'B' => 8], $enum?->cases);
+    }
+
+    public function testAstOnlyDefaultsDoNotAutoload(): void
+    {
+        $requested = [];
+        $loader = static function (string $class) use (&$requested): void {
+            $requested[] = $class;
+        };
+
+        \spl_autoload_register($loader, true, true);
+        try {
+            $this->parse('<?php
+                class A { public $a = NotLoaded::X; const B = [NotLoaded::X]; }
+                enum E: int { case C = NotLoaded::X; }
+                define("D", NotLoaded::X);
+            ');
+        } finally {
+            \spl_autoload_unregister($loader);
+        }
+
+        static::assertNotContains('NotLoaded', $requested);
+    }
+
+    public function testUnusualDefineCallsDoNotAbortParsing(): void
+    {
+        $constants = $this->parse('<?php define(); define("ONE"); define(...$args); define(...); DEFINE("OK", 1);')->getConstants();
+
+        static::assertSame(['OK'], \array_keys($constants));
+    }
+
+    public function testDefineNamespaceIsUnchangedForNestedCalls(): void
+    {
+        $constants = $this->parse('<?php namespace N;
+            define("DIRECT", 1);
+            if (define("CONDITION", 1)) { define("NESTED", 1); }
+            defined("X") || define("X", 1);
+        ')->getConstants();
+
+        static::assertSame(['\N\DIRECT', '\N\CONDITION', 'NESTED', 'X'], \array_keys($constants));
+    }
+
+    public function testSiblingDirectoryWithSamePrefixIsOutsideOfTheParsedPath(): void
+    {
+        $suffix = \bin2hex(\random_bytes(6));
+        $root = \sys_get_temp_dir() . '/spcp-scope-' . $suffix;
+        $parent = 'ScopeParent' . $suffix;
+        $child = 'ScopeChild' . $suffix;
+        $files = [
+            "{$root}/lib2/{$parent}.php" => "<?php class {$parent} { function inherited() {} }",
+            "{$root}/lib/{$child}.php"   => "<?php class {$child} extends {$parent} { function own() {} }",
+        ];
+        foreach ($files as $file => $content) {
+            \mkdir(\dirname($file), 0777, true);
+            \file_put_contents($file, $content);
+            // Parent first: both classes have to exist for reflection.
+            require_once $file;
+        }
+
+        try {
+            $classes = PhpCodeParser::getFromDirectory("{$root}/lib")->getClasses();
+        } finally {
+            foreach (\array_keys($files) as $file) {
+                \unlink($file);
+                \rmdir(\dirname($file));
+            }
+            \rmdir($root);
+        }
+
+        static::assertSame([$child], \array_keys($classes));
+        static::assertSame(['own'], \array_keys($classes[$child]->methods));
+    }
+
+    public function testParallelRunResolvesDuplicatesAndErrorsLikeSequentialRun(): void
+    {
+        $directory = \sys_get_temp_dir() . '/spcp-duplicates-' . \bin2hex(\random_bytes(6));
+        \mkdir($directory);
+        for ($i = 0; $i < 24; ++$i) {
+            // Different sizes spread neighbouring files over all workers.
+            $padding = \str_repeat(' ', ($i * 7) % 24);
+            \file_put_contents(
+                "{$directory}/f{$i}.php",
+                "<?php {$padding} class Only{$i} {} class Duplicate { public \$p{$i}; } \$a = new class { public \$q{$i}; }; \$e{$i} = ;"
+            );
+        }
+
+        try {
+            $sequential = PhpCodeParser::getFromDirectory($directory, options: ParserOptions::astOnly());
+            $parallel = PhpCodeParser::getFromDirectory($directory, options: ParserOptions::astOnlyParallel());
+        } finally {
+            \array_map('unlink', \glob($directory . '/*.php') ?: []);
+            \rmdir($directory);
+        }
+
+        static::assertSame(
+            \array_keys($sequential->getClass('Duplicate')->properties ?? []),
+            \array_keys($parallel->getClass('Duplicate')->properties ?? [])
+        );
+        static::assertCount(24, $sequential->getParseErrors());
+        static::assertSame($sequential->getParseErrors(), $parallel->getParseErrors());
+        static::assertSame(\array_keys($sequential->getClasses()), \array_keys($parallel->getClasses()));
+    }
+
+    /**
+     * Cyclic ASTs would pile up here until the garbage collector runs.
+     */
+    public function testModelExtractionReleasesAstAndTokens(): void
+    {
+        $source = '<?php namespace N; use A\B; const C = 1; define("D", 2);'
+            . ' /** @return B */ function f() {} class X { const Y = 1; /** @var B */ public $p; function m() { return new class { const Z = 1; }; } }';
+        $this->parse($source);
+
+        \gc_collect_cycles();
+        $gcWasEnabled = \gc_enabled();
+        \gc_disable();
+        try {
+            $before = \memory_get_usage();
+            // Neither the AST nor the tokens of the shared parser may survive.
+            $container = $this->parse($source . ' function big() { ' . \str_repeat('$a = $b + 1;', 5000) . ' }');
+            $retained = \memory_get_usage() - $before;
+        } finally {
+            if ($gcWasEnabled) {
+                \gc_enable();
+            }
+        }
+
+        static::assertArrayHasKey('N\big', $container->getFunctions());
+        static::assertLessThan(2_000_000, $retained);
+    }
+
+    private function parse(string $source): ParserContainer
+    {
+        return PhpCodeParser::getFromString($source, options: ParserOptions::astOnly());
+    }
+}

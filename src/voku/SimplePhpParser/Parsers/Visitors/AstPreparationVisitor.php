@@ -5,22 +5,14 @@ declare(strict_types=1);
 namespace voku\SimplePhpParser\Parsers\Visitors;
 
 use PhpParser\Node;
-use PhpParser\Node\Expr\FuncCall;
-use PhpParser\Node\Stmt\Class_;
-use PhpParser\Node\Stmt\Enum_;
-use PhpParser\Node\Stmt\Function_;
-use PhpParser\Node\Stmt\Interface_;
 use PhpParser\Node\Stmt\Namespace_;
-use PhpParser\Node\Stmt\Trait_;
 use PhpParser\NodeVisitorAbstract;
 
 /**
- * Single-pass replacement for ParentConnector + PhpDocContextConnector that
- * additionally records, in pre-order, every node ASTVisitor reacts to.
+ * Single-pass replacement for ParentConnector + PhpDocContextConnector, for the AST that
+ * PhpCodeParser::getAstFromString() returns: `parent` and `phpDocContext` on every node.
  *
- * Model extraction has to run after name resolution finished, so it cannot
- * share the traversal; but it only ever looks at a handful of node types.
- * Replaying the recorded candidates spares the second full tree walk.
+ * Model extraction uses ModelAstPreparation, which sets only what the models read.
  *
  * @internal
  */
@@ -37,23 +29,20 @@ final class AstPreparationVisitor extends NodeVisitorAbstract
     private array $contexts = [];
 
     /**
-     * @var Node[]
-     */
-    private array $candidates = [];
-
-    /**
      * @param array<int, Node> $nodes
      */
     public function beforeTraverse(array $nodes)
     {
         $this->stack = [];
-        $this->candidates = [];
         $this->contexts = [PhpDocContextConnector::createContext('', $nodes)];
 
         return null;
     }
 
-    public function enterNode(Node $node): Node
+    /**
+     * @return null
+     */
+    public function enterNode(Node $node)
     {
         $stackCount = \count($this->stack);
         if ($stackCount > 0) {
@@ -69,19 +58,7 @@ final class AstPreparationVisitor extends NodeVisitorAbstract
         $this->contexts[] = $context;
         $node->setAttribute('phpDocContext', $context);
 
-        if (
-            $node instanceof Class_
-            || $node instanceof Function_
-            || $node instanceof Interface_
-            || $node instanceof Trait_
-            || $node instanceof Enum_
-            || $node instanceof Node\Const_
-            || $node instanceof FuncCall
-        ) {
-            $this->candidates[] = $node;
-        }
-
-        return $node;
+        return null;
     }
 
     /**
@@ -93,13 +70,5 @@ final class AstPreparationVisitor extends NodeVisitorAbstract
         \array_pop($this->contexts);
 
         return null;
-    }
-
-    /**
-     * @return Node[]
-     */
-    public function getCandidates(): array
-    {
-        return $this->candidates;
     }
 }

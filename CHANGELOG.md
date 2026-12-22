@@ -1,5 +1,30 @@
 # Changelog
 
+### 0.22.18 (2026-12-22)
+
+- perf: function and method bodies that cannot contribute to the models are left out before php-parser builds the AST. This needs php-parser 5 and a source the running PHP accepts; bodies with `define()`, nested functions, classes or an error only php-parser reports are kept, and any error leads to a complete parse, so models, positions and parse errors stay the same. `getAstFromString()` / `getAstFromFile()` still return all bodies
+- perf: names are resolved in a single direct walk over the AST instead of a `NodeTraverser` run with two visitors
+- perf: PHPDoc tags are memoized one by one (new internal `MemoizingTagFactory`), because different docblocks often contain the same tag; needs reflection-docblock 6
+- perf: the documented types of all parameters are read from a docblock once instead of once per parameter
+
+### 0.22.17 (2026-12-22)
+
+- perf: model extraction no longer builds cyclic ASTs: it links only the parents the models read and releases them afterwards, so ASTs are freed by reference counting instead of repeated garbage collector runs; `getAstFromString()` / `getAstFromFile()` still link every node
+- perf: reuse one php-parser instance, reuse docblock tokens and parsed PHPDoc types, and stop serializing the whole container to key each anonymous class (the opaque keys of anonymous classes change and are now stable between runs)
+- fix (behavior change): syntax errors php-parser recovers from are now reported by `getParseErrors()`; before, a partially parsed file looked error-free. Its models are still returned, so callers that treat every parse error as fatal may now stop on such files
+- fix: constants, `define()`, enum cases and default values no longer expose raw php-parser nodes or lose data: constant expressions such as `-1`, `1 << 3` or `'a' . 'b'` are evaluated, array keys are kept, `true`, `false` and known constants resolve to their value instead of their name, and unresolvable values are `null`
+- fix: `ParserOptions::astOnly()` no longer autoloads classes referenced from property defaults, class constants or enum cases, and no longer reads constants the running application defined
+- fix: `@property-read` / `@property-write` tags are no longer dropped next to `@property` tags
+- fix: `throws` lists every `@throws` tag once when reflection enrichment is enabled
+- fix: constants of anonymous classes are attached to their class
+- fix: `define()` calls without a static name and value, and class constant fetches on expressions, no longer abort the parse; `define` is matched case-insensitively
+- fix: parsing `/lib` no longer includes models from a sibling directory such as `/lib2`
+- fix: parallel parsing resolves and orders duplicate names and parse errors like a sequential run
+
+### 0.22.16 (2026-12-18)
+
+- fix: the Composer dist archive no longer ships `benchmarks/`, `tools/` and `.php-cs-fixer.dist.php`
+
 ### 0.22.15 (2026-10-09)
 
 - Add `AstDeclarationFinder`: `classLikeFqn()`, `classLikes()` (by fully qualified name) and `methods()` (by name and optional exact line span) over the AST from `PhpCodeParser::getAstFromString()`. Consumers that map evidence to exactly one declaration get all candidates and decide what zero or several matches mean.

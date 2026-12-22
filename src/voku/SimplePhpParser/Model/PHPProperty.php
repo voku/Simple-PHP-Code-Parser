@@ -150,7 +150,7 @@ class PHPProperty extends BasePHPElement
         }
 
         if ($propertyItem->default !== null) {
-            $defaultValue = Utils::getPhpParserValueFromNode($propertyItem->default, $classStr);
+            $defaultValue = Utils::getPhpParserValueFromNode($propertyItem->default, $classStr, $this->parserContainer);
             if ($defaultValue !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
                 $this->defaultValue = $defaultValue;
 
@@ -180,16 +180,18 @@ class PHPProperty extends BasePHPElement
     public function readObjectFromPromotedParam(Param $parameter, ?string $classStr = null): self
     {
         $parameterVar = $parameter->var;
-        if (
-            !($parameterVar instanceof \PhpParser\Node\Expr\Variable)
-            || !\is_string($parameterVar->name)
-        ) {
+        if (!($parameterVar instanceof \PhpParser\Node\Expr\Variable)) {
+            return $this;
+        }
+
+        $parameterName = $parameterVar->name;
+        if (!\is_string($parameterName)) {
             return $this;
         }
 
         $this->prepareNode($parameter);
 
-        $this->name = $parameterVar->name;
+        $this->name = $parameterName;
         $this->is_static = false;
 
         $this->access = self::getVisibilityFromModifierFlags($parameter->flags);
@@ -533,6 +535,10 @@ class PHPProperty extends BasePHPElement
      */
     private function readPhpDocByTokens(string $docComment): void
     {
+        if (!\str_contains($docComment, '@var') && !\str_contains($docComment, '-var')) {
+            return;
+        }
+
         $tokens = Utils::modernPhpdocTokens($docComment);
 
         // Track standard (@var) and extended (@phpstan-var / @psalm-var) content separately
