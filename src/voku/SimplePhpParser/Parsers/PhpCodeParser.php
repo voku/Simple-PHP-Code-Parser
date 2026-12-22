@@ -47,11 +47,6 @@ final class PhpCodeParser
     private const PARALLEL_PARSE_MIN_FILES_PER_WORKER = 4;
 
     /**
-     * Sources above this size are not kept alive by the shared parser.
-     */
-    private const PARSER_TOKEN_RELEASE_BYTES = 100_000;
-
-    /**
      * @param string              $code
      * @param string[]            $autoloaderProjectPaths
      * @param ParserOptions|null  $options
@@ -331,11 +326,12 @@ final class PhpCodeParser
         );
         $partitions = self::partitionPhpCodes($phpCodes, $workerCount);
         $fileOrder = [];
-        foreach ($phpCodes as $position => $codeAndFileName) {
+        foreach ($phpCodes as $codeAndFileName) {
             if ($codeAndFileName['fileName'] !== null) {
                 $fileOrder[$codeAndFileName['fileName']] = \count($fileOrder);
             }
         }
+        $errorOrder = \array_flip(\array_keys($phpCodes));
 
         try {
             $suffix = \bin2hex(\random_bytes(8));
@@ -377,7 +373,7 @@ final class PhpCodeParser
                         $workerVisitor = new ASTVisitor($workerContainer);
                         $errors = [];
 
-                        foreach ($partition as $codeAndFileName) {
+                        foreach ($partition as $key => $codeAndFileName) {
                             $response = self::process(
                                 $codeAndFileName['content'],
                                 $codeAndFileName['fileName'],
@@ -386,7 +382,7 @@ final class PhpCodeParser
                             );
 
                             if ($response instanceof ParserErrorHandler) {
-                                $errors[] = $response;
+                                $errors[$errorOrder[$key]] = $response;
                             }
                         }
 
@@ -429,7 +425,7 @@ final class PhpCodeParser
             /**
              * @var list<array{
              *     container: ParserContainer,
-             *     errors: list<ParserErrorHandler>
+             *     errors: array<int, ParserErrorHandler>
              * }> $workerResults
              */
             $workerResults = [];
@@ -456,23 +452,19 @@ final class PhpCodeParser
                     }
                 }
 
-                /** @var array{container: ParserContainer, errors: list<ParserErrorHandler>} $decoded */
+                /** @var array{container: ParserContainer, errors: array<int, ParserErrorHandler>} $decoded */
                 $workerResults[] = $decoded;
             }
 
+            $errors = [];
             foreach ($workerResults as $workerResult) {
-                $source = $workerResult['container'];
+                $parserContainer->mergeInFileOrder($workerResult['container'], $fileOrder);
+                $errors += $workerResult['errors'];
+            }
 
-                $parserContainer->setTraits($source->getTraits());
-                $parserContainer->setClasses($source->getClasses());
-                $parserContainer->setInterfaces($source->getInterfaces());
-                $parserContainer->setEnums($source->getEnums());
-                $parserContainer->setConstants($source->getConstants());
-                $parserContainer->setFunctions($source->getFunctions());
-
-                foreach ($workerResult['errors'] as $error) {
-                    $parserContainer->setParseError($error);
-                }
+            \ksort($errors);
+            foreach ($errors as $error) {
+                $parserContainer->setParseError($error);
             }
 
             $parserContainer->restoreFileOrder($fileOrder);
@@ -680,7 +672,9 @@ final class PhpCodeParser
             $preparation->releaseParentLinks();
         }
 
-        return $parserContainer;
+        // The parser recovers from many syntax errors. The models of such a partial
+        // AST are kept, but the caller has to learn that the source was broken.
+        return $errorHandler->hasErrors() ? $errorHandler : $parserContainer;
     }
 
     /**
@@ -696,10 +690,9 @@ final class PhpCodeParser
         try {
             return $parser->parse($phpCode, $errorHandler);
         } finally {
-            if (\strlen($phpCode) > self::PARSER_TOKEN_RELEASE_BYTES) {
-                // The parser keeps the tokens of its last input alive.
-                $parser->parse('', new ParserErrorHandler());
-            }
+            // The parser keeps the tokens of its last input alive, which take about
+            // a hundred times the size of the source. Replace them with nothing.
+            $parser->parse('', new ParserErrorHandler());
         }
     }
 
@@ -818,30 +811,36 @@ final class PhpCodeParser
             $classesTmp2 = &$parserContainer->getClassesByReference();
             foreach ($classesTmp2 as $classKey => $classTmp2) {
                 foreach ($classTmp2->constants as $constantKey => $constant) {
-                    if ($constant->file && \strpos($constant->file, $pathTmp) === false) {
+                    if ($constant->file && !self::isInsidePath($constant->file, $pathTmp)) {
                         unset($classTmp2->constants[$constantKey]);
                     }
                 }
 
                 foreach ($classTmp2->properties as $propertyKey => $property) {
-                    if ($property->file && \strpos($property->file, $pathTmp) === false) {
+                    if ($property->file && !self::isInsidePath($property->file, $pathTmp)) {
                         unset($classTmp2->properties[$propertyKey]);
                     }
                 }
 
                 foreach ($classTmp2->methods as $methodKey => $method) {
-                    if ($method->file && \strpos($method->file, $pathTmp) === false) {
+                    if ($method->file && !self::isInsidePath($method->file, $pathTmp)) {
                         unset($classTmp2->methods[$methodKey]);
                     }
                 }
 
-                if ($classTmp2->file && \strpos($classTmp2->file, $pathTmp) === false) {
+                if ($classTmp2->file && !self::isInsidePath($classTmp2->file, $pathTmp)) {
                     unset($classesTmp2[$classKey]);
                 }
             }
         }
 
         return $parserContainer;
+    }
+
+    private static function isInsidePath(string $file, string $directory): bool
+    {
+        // Compare with the trailing separator, otherwise "/lib" also covers "/lib2".
+        return \str_starts_with($file, \rtrim($directory, '/\\') . \DIRECTORY_SEPARATOR);
     }
 
     /**

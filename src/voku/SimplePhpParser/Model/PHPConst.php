@@ -56,7 +56,7 @@ class PHPConst extends BasePHPElement
 
         $this->name = $this->getConstantFQN($node, $node->name->name);
 
-        $valueTmp = Utils::getPhpParserValueFromNode($node);
+        $valueTmp = Utils::getPhpParserValueFromNode($node, null, $this->parserContainer);
         $this->value = $valueTmp === Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER ? null : $valueTmp;
 
         $parentNode = $node->getAttribute('parent');

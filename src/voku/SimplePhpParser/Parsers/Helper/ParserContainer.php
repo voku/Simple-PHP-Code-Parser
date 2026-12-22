@@ -287,6 +287,36 @@ class ParserContainer
     }
 
     /**
+     * Merge the result of one parallel worker. When several files declare the same
+     * name, the last file wins, exactly as in a sequential run.
+     *
+     * @param array<string, int> $fileOrder
+     *
+     * @internal
+     */
+    public function mergeInFileOrder(self $source, array $fileOrder): void
+    {
+        $merge = static function (array &$target, array $elements) use ($fileOrder): void {
+            foreach ($elements as $name => $element) {
+                $current = $target[$name] ?? null;
+                if (
+                    $current === null
+                    || ($fileOrder[$current->file ?? ''] ?? -1) <= ($fileOrder[$element->file ?? ''] ?? -1)
+                ) {
+                    $target[$name] = $element;
+                }
+            }
+        };
+
+        $merge($this->traits, $source->traits);
+        $merge($this->classes, $source->classes);
+        $merge($this->interfaces, $source->interfaces);
+        $merge($this->enums, $source->enums);
+        $merge($this->constants, $source->constants);
+        $merge($this->functions, $source->functions);
+    }
+
+    /**
      * Restore source-file insertion order after parallel worker aggregation.
      *
      * @param array<string, int> $fileOrder

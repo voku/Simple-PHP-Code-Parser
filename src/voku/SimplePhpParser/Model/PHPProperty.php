@@ -150,7 +150,7 @@ class PHPProperty extends BasePHPElement
         }
 
         if ($propertyItem->default !== null) {
-            $defaultValue = Utils::getPhpParserValueFromNode($propertyItem->default, $classStr);
+            $defaultValue = Utils::getPhpParserValueFromNode($propertyItem->default, $classStr, $this->parserContainer);
             if ($defaultValue !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
                 $this->defaultValue = $defaultValue;
 
