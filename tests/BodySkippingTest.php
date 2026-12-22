@@ -20,6 +20,12 @@ use voku\SimplePhpParser\Parsers\PhpCodeParser;
  */
 final class BodySkippingTest extends TestCase
 {
+    /** Pattern, the PHP version that has a token for it, and a class of php-parser versions that know it. */
+    private const NEW_TOKENS = [
+        '/__PROPERTY__/'    => [80400, \PhpParser\Node\Scalar\MagicConst\Property::class],
+        '/\(void ?\)|\|>/' => [80500, \PhpParser\Node\Expr\BinaryOp\Pipe::class],
+    ];
+
     /**
      * @dataProvider provideBodiesPhpAcceptsButPhpParserReports
      */
@@ -62,13 +68,11 @@ final class BodySkippingTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('provideBodiesWithVersionDependentErrors')]
     public function testEveryErrorOfTheCompleteParseIsKept(string $body): void
     {
-        if (
-            \PHP_VERSION_ID >= 80500
-            && !\class_exists(\PhpParser\Node\Expr\BinaryOp\Pipe::class)
-            && \preg_match('/\(void ?\)|\|>/', $body) === 1
-        ) {
-            // The complete parse, which is the reference here, does not know these tokens of PHP 8.5.
-            self::markTestSkipped('This php-parser version cannot read PHP 8.5 syntax on PHP 8.5.');
+        // The complete parse, which is the reference here, fails for tokens php-parser does not know.
+        foreach (self::NEW_TOKENS as $pattern => [$phpVersion, $supportingClass]) {
+            if (\PHP_VERSION_ID >= $phpVersion && !\class_exists($supportingClass) && \preg_match($pattern, $body) === 1) {
+                self::markTestSkipped('This php-parser version does not know a token of the running PHP.');
+            }
         }
 
         $code = "<?php function demo() {\n{$body}\n}";
