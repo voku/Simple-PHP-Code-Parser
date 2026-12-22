@@ -47,6 +47,11 @@ final class PhpCodeParser
     private const PARALLEL_PARSE_MIN_FILES_PER_WORKER = 4;
 
     /**
+     * Sources above this size are not kept alive by the shared parser.
+     */
+    private const PARSER_TOKEN_RELEASE_BYTES = 100_000;
+
+    /**
      * @param string              $code
      * @param string[]            $autoloaderProjectPaths
      * @param ParserOptions|null  $options
@@ -159,7 +164,7 @@ final class PhpCodeParser
             throw new \RuntimeException(self::formatParseErrors($errorHandler));
         }
 
-        self::resolveAst($parsedCode, $errorHandler);
+        self::resolveAst($parsedCode, $errorHandler, new AstPreparationVisitor(), true);
 
         if ($errorHandler->getErrors() !== []) {
             throw new \RuntimeException(self::formatParseErrors($errorHandler));
@@ -660,14 +665,19 @@ final class PhpCodeParser
             return $errorHandler;
         }
 
-        $candidates = self::resolveAst($parsedCode, $errorHandler);
+        $preparation = new AstPreparationVisitor(true);
+        self::resolveAst($parsedCode, $errorHandler, $preparation);
 
         $visitor->fileName = $fileName;
 
-        // Pass 2: extract model objects from the already-resolved AST. Only the
-        // nodes recorded during pass 1 can matter, so no second tree walk.
-        foreach ($candidates as $candidate) {
-            $visitor->enterNode($candidate);
+        try {
+            // Pass 2: extract model objects from the already-resolved AST. Only the
+            // nodes recorded during pass 1 can matter, so no second tree walk.
+            foreach ($preparation->getCandidates() as $candidate) {
+                $visitor->enterNode($candidate);
+            }
+        } finally {
+            $preparation->releaseParentLinks();
         }
 
         return $parserContainer;
@@ -678,24 +688,36 @@ final class PhpCodeParser
      */
     private static function parseAst(string $phpCode, ParserErrorHandler $errorHandler): ?array
     {
-        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        // Building a parser includes building its token map, which costs more than
+        // parsing a small file. Parsers carry no state from one parse() to the next.
+        static $parser = null;
+        $parser ??= (new ParserFactory())->createForNewestSupportedVersion();
 
-        return $parser->parse($phpCode, $errorHandler);
+        try {
+            return $parser->parse($phpCode, $errorHandler);
+        } finally {
+            if (\strlen($phpCode) > self::PARSER_TOKEN_RELEASE_BYTES) {
+                // The parser keeps the tokens of its last input alive.
+                $parser->parse('', new ParserErrorHandler());
+            }
+        }
     }
 
     /**
      * @param array<int, \PhpParser\Node> $parsedCode
      *
-     * @return \PhpParser\Node[] the nodes ASTVisitor reacts to, in traversal order
-     *
      * @phpstan-impure it reports parse errors through $errorHandler
      */
-    private static function resolveAst(array $parsedCode, ParserErrorHandler $errorHandler): array
-    {
+    private static function resolveAst(
+        array $parsedCode,
+        ParserErrorHandler $errorHandler,
+        AstPreparationVisitor $preparation,
+        bool $preserveOriginalNames = false
+    ): void {
         $nameResolver = new NameResolver(
             $errorHandler,
             [
-                'preserveOriginalNames' => true,
+                'preserveOriginalNames' => $preserveOriginalNames,
             ]
         );
 
@@ -703,13 +725,10 @@ final class PhpCodeParser
         // extraction. ASTVisitor reads class members eagerly when it enters a
         // class-like node, so a single traversal would resolve their types too
         // late.
-        $preparation = new AstPreparationVisitor();
         $traverser = new NodeTraverser();
         $traverser->addVisitor($preparation);
         $traverser->addVisitor($nameResolver);
         $traverser->traverse($parsedCode);
-
-        return $preparation->getCandidates();
     }
 
     private static function formatParseErrors(ParserErrorHandler $errorHandler): string
@@ -780,8 +799,8 @@ final class PhpCodeParser
         }
         unset($interface);
 
-        $classesTmp = &$parserContainer->getClassesByReference();
-        foreach ($classesTmp as &$classTmp) {
+        $classesTmp = $parserContainer->getClasses();
+        foreach ($classesTmp as $classTmp) {
             $classTmp->interfaces = Utils::flattenArray(
                 $visitor->combineImplementedInterfaces($classTmp),
                 false
@@ -794,7 +813,6 @@ final class PhpCodeParser
                 $parserContainer
             );
         }
-        unset($classTmp);
 
         if ($pathTmp) {
             $classesTmp2 = &$parserContainer->getClassesByReference();

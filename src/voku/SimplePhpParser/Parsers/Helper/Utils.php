@@ -23,6 +23,7 @@ final class Utils
 {
     public const GET_PHP_PARSER_VALUE_FROM_NODE_HELPER = '!!!_SIMPLE_PHP_CODE_PARSER_HELPER_!!!';
     private const MAX_BROKEN_PHPDOC_RECOVERY_ATTEMPTS = 32;
+    private const MAX_PHPDOC_TYPE_CACHE_ENTRIES = 2048;
 
     /**
      * @param array<mixed> $arr
@@ -492,14 +493,29 @@ final class Utils
 
     public static function modernPhpdocTokens(string $input): \PHPStan\PhpDocParser\Parser\TokenIterator
     {
-        static $LAXER = null;
+        static $lastInput = null;
+        static $lastTokens = [];
 
-        if ($LAXER === null) {
-            $config = new \PHPStan\PhpDocParser\ParserConfig([]);
-            $LAXER = new \PHPStan\PhpDocParser\Lexer\Lexer($config);
+        // Every parameter of a function tokenizes the same docblock again.
+        if ($lastInput === $input) {
+            return new \PHPStan\PhpDocParser\Parser\TokenIterator($lastTokens);
         }
 
-        return new \PHPStan\PhpDocParser\Parser\TokenIterator($LAXER->tokenize($input));
+        $lastTokens = self::tokenizePhpdoc($input);
+        $lastInput = $input;
+
+        return new \PHPStan\PhpDocParser\Parser\TokenIterator($lastTokens);
+    }
+
+    /**
+     * @return list<array{string, int, int}>
+     */
+    private static function tokenizePhpdoc(string $input): array
+    {
+        static $lexer = null;
+        $lexer ??= new \PHPStan\PhpDocParser\Lexer\Lexer(new \PHPStan\PhpDocParser\ParserConfig([]));
+
+        return $lexer->tokenize($input);
     }
 
     /**
@@ -507,7 +523,22 @@ final class Utils
      */
     public static function modernPhpdoc(string $input): string
     {
-        return self::parseModernPhpdocTokens(self::modernPhpdocTokens($input));
+        static $cache = [];
+
+        if (isset($cache[$input])) {
+            return $cache[$input];
+        }
+
+        // Do not go through modernPhpdocTokens(): that would evict the current docblock.
+        $result = self::parseModernPhpdocTokens(
+            new \PHPStan\PhpDocParser\Parser\TokenIterator(self::tokenizePhpdoc($input))
+        );
+
+        if (\count($cache) >= self::MAX_PHPDOC_TYPE_CACHE_ENTRIES) {
+            $cache = [];
+        }
+
+        return $cache[$input] = $result;
     }
 
     public static function recoverBrokenPhpdocType(string $input): ?string

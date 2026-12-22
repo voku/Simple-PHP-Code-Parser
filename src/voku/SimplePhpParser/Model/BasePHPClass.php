@@ -170,7 +170,7 @@ abstract class BasePHPClass extends BasePHPElement
      * Detect PHP 8.2-only syntax within a class-like AST such as trait constants,
      * readonly classes, DNF types, and standalone null/true/false types.
      */
-    private static function containsPHP82PlusSyntax(\PhpParser\Node $node): bool
+    private static function containsPHP82PlusSyntax(\PhpParser\Node $node, bool $isUnionMember = false): bool
     {
         if (
             $node instanceof \PhpParser\Node\Stmt\Trait_
@@ -204,16 +204,17 @@ abstract class BasePHPClass extends BasePHPElement
             if (
                 ($typeName === 'null' || $typeName === 'true' || $typeName === 'false')
                 &&
-                !($node->getAttribute('parent') instanceof \PhpParser\Node\UnionType)
+                !$isUnionMember
             ) {
                 return true;
             }
         }
 
+        $isUnion = $node instanceof \PhpParser\Node\UnionType;
         foreach ($node->getSubNodeNames() as $subNodeName) {
             $subNode = $node->{$subNodeName};
 
-            if ($subNode instanceof \PhpParser\Node && self::containsPHP82PlusSyntax($subNode)) {
+            if ($subNode instanceof \PhpParser\Node && self::containsPHP82PlusSyntax($subNode, $isUnion)) {
                 return true;
             }
 
@@ -222,7 +223,7 @@ abstract class BasePHPClass extends BasePHPElement
             }
 
             foreach ($subNode as $subNodeInner) {
-                if ($subNodeInner instanceof \PhpParser\Node && self::containsPHP82PlusSyntax($subNodeInner)) {
+                if ($subNodeInner instanceof \PhpParser\Node && self::containsPHP82PlusSyntax($subNodeInner, $isUnion)) {
                     return true;
                 }
             }
