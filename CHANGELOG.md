@@ -1,6 +1,6 @@
 # Changelog
 
-### 0.22.18 (unreleased)
+### 0.22.18 (2026-12-22)
 
 - perf: function and method bodies that cannot contribute to the models are left out before php-parser builds the AST. This needs php-parser 5 and a source the running PHP accepts; bodies with `define()`, nested functions, classes or an error only php-parser reports are kept, and any error leads to a complete parse, so models, positions and parse errors stay the same. `getAstFromString()` / `getAstFromFile()` still return all bodies
 - perf: names are resolved in a single direct walk over the AST instead of a `NodeTraverser` run with two visitors
