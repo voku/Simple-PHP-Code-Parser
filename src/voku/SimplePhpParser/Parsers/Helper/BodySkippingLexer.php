@@ -108,6 +108,8 @@ final class BodySkippingLexer extends Emulative
      */
     public function tokenize(string $code, ?ErrorHandler $errorHandler = null): array
     {
+        // Only used with php-parser 5, see acceptsSource().
+        // @phpstan-ignore staticMethod.notFound
         $tokens = parent::tokenize($code, $errorHandler);
         $mentionsDefine = \stripos($code, 'define') !== false;
 

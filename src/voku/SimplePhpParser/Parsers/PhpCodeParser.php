@@ -714,6 +714,8 @@ final class PhpCodeParser
         static $parser = null;
         if ($parser === null) {
             $version = PhpVersion::getNewestSupported();
+            // php-parser 4 expects options here, but acceptsSource() has returned false for it.
+            // @phpstan-ignore argument.type, argument.type
             $parser = new Php8(new BodySkippingLexer($version), $version);
         }
 
