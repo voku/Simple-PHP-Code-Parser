@@ -5,14 +5,14 @@
 - perf: model extraction no longer builds cyclic ASTs: it links only the parents the models read and releases them afterwards, so ASTs are freed by reference counting instead of repeated garbage collector runs; `getAstFromString()` / `getAstFromFile()` still link every node
 - perf: reuse one php-parser instance, reuse docblock tokens and parsed PHPDoc types, and stop serializing the whole container to key each anonymous class (the opaque keys of anonymous classes change and are now stable between runs)
 - fix: syntax errors php-parser recovers from are now reported by `getParseErrors()`; before, a partially parsed file looked error-free (its models are still returned)
-- fix: constants, `define()`, enum cases and default values no longer expose raw php-parser nodes or lose data: constant expressions such as `-1`, `1 << 3` or `'a' . 'b'` are evaluated, array keys are kept, and unresolvable values are `null`
-- fix: `ParserOptions::astOnly()` no longer autoloads classes referenced from property defaults, class constants or enum cases
+- fix: constants, `define()`, enum cases and default values no longer expose raw php-parser nodes or lose data: constant expressions such as `-1`, `1 << 3` or `'a' . 'b'` are evaluated, array keys are kept, `true`, `false` and known constants resolve to their value instead of their name, and unresolvable values are `null`
+- fix: `ParserOptions::astOnly()` no longer autoloads classes referenced from property defaults, class constants or enum cases, and no longer reads constants the running application defined
 - fix: `@property-read` / `@property-write` tags are no longer dropped next to `@property` tags
 - fix: `throws` lists every `@throws` tag once when reflection enrichment is enabled
 - fix: constants of anonymous classes are attached to their class
 - fix: `define()` calls without a static name and value, and class constant fetches on expressions, no longer abort the parse; `define` is matched case-insensitively
 - fix: parsing `/lib` no longer includes models from a sibling directory such as `/lib2`
-- fix: parallel parsing resolves duplicate names and orders parse errors like a sequential run
+- fix: parallel parsing resolves and orders duplicate names and parse errors like a sequential run
 
 ### 0.22.16 (2026-12-18)
 

@@ -139,48 +139,48 @@ final class AstPreparationVisitor extends NodeVisitorAbstract
 
     private function prepareForModelExtraction(Node $node): void
     {
-        if ($node instanceof Node\Expr) {
-            if ($node instanceof FuncCall) {
-                $this->candidates[] = $node;
-            }
-
-            return;
-        }
-
-        if ($node instanceof Node\Const_) {
+        if (
+            $node instanceof FuncCall
+            || $node instanceof ClassLike
+            || $node instanceof Function_
+            || $node instanceof Node\Const_
+        ) {
             $this->candidates[] = $node;
-
-            return;
         }
 
-        if (!$node instanceof Node\Stmt) {
-            return;
+        if ($node instanceof Node\Stmt) {
+            $this->prepareStatement($node);
         }
+    }
 
-        if ($node instanceof ClassLike) {
-            $this->candidates[] = $node;
+    private function prepareStatement(Node\Stmt $node): void
+    {
+        if ($node instanceof ClassMethod || $node instanceof Property || $node instanceof Function_) {
+            $node->setAttribute('phpDocContext', $this->contexts[\count($this->contexts) - 1]);
+        } elseif ($node instanceof ClassLike) {
             $this->linkChildren($node, $node->stmts);
-        } elseif ($node instanceof ClassMethod || $node instanceof Property) {
-            $node->setAttribute('phpDocContext', $this->contexts[\count($this->contexts) - 1]);
-        } elseif ($node instanceof Function_) {
-            $this->candidates[] = $node;
-            $node->setAttribute('phpDocContext', $this->contexts[\count($this->contexts) - 1]);
         } elseif ($node instanceof ClassConst || $node instanceof Const_) {
             $this->linkChildren($node, $node->consts);
         } elseif ($node instanceof Namespace_) {
             $this->contexts[] = PhpDocContextConnector::createContext($node->name?->toString() ?? '', $node->stmts);
             $this->linkChildren($node, $node->stmts);
-
-            // define() derives its namespace from the grandparent, so only calls
-            // directly below a namespace-level statement need their parent.
             foreach ($node->stmts as $statement) {
-                foreach ($statement->getSubNodeNames() as $subNodeName) {
-                    $subNode = $statement->{$subNodeName};
-                    foreach (\is_array($subNode) ? $subNode : [$subNode] as $child) {
-                        if ($child instanceof FuncCall) {
-                            $this->linkChildren($statement, [$child]);
-                        }
-                    }
+                $this->linkDirectCalls($statement);
+            }
+        }
+    }
+
+    /**
+     * define() derives its namespace from the grandparent, so only calls directly
+     * below a namespace-level statement need their parent.
+     */
+    private function linkDirectCalls(Node\Stmt $statement): void
+    {
+        foreach ($statement->getSubNodeNames() as $subNodeName) {
+            $subNode = $statement->{$subNodeName};
+            foreach (\is_array($subNode) ? $subNode : [$subNode] as $child) {
+                if ($child instanceof FuncCall) {
+                    $this->linkChildren($statement, [$child]);
                 }
             }
         }

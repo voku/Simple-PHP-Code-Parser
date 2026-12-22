@@ -123,6 +123,13 @@ final class Utils
                     &&
                     $node->value->name
                 ) {
+                    if ($node->value instanceof Expr\ConstFetch) {
+                        $constantValue = self::getPhpParserValueFromNode($node->value, $classStr, $parserContainer);
+                        if ($constantValue !== self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
+                            return $constantValue;
+                        }
+                    }
+
                     if ($node->value->name instanceof \PhpParser\Node\Name) {
                         $value = $node->value->name->toString();
                     } else {
@@ -157,6 +164,11 @@ final class Utils
                     : self::getPhpParserValueFromNode($item->key, $classStr, $parserContainer);
 
                 if ($key === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER || (!\is_int($key) && !\is_string($key))) {
+                    if (\array_key_exists(\PHP_INT_MAX, $defaultValue)) {
+                        // PHP itself rejects appending after the largest key.
+                        return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+                    }
+
                     $defaultValue[] = $value;
                 } else {
                     $defaultValue[$key] = $value;
@@ -224,7 +236,15 @@ final class Utils
             }
 
             $constantNameTmp = '\\' . $nameStr;
-            if (\defined($constantNameTmp)) {
+            if (
+                \defined($constantNameTmp)
+                &&
+                (
+                    $parserContainer === null
+                    || $parserContainer->options()->reflectionEnrichment
+                    || self::isPredefinedConstant($nameStr)
+                )
+            ) {
                 return \constant($constantNameTmp);
             }
         }
@@ -252,6 +272,21 @@ final class Utils
         }
 
         return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+    }
+
+    /**
+     * Whether PHP or an extension defines the constant, not the code running in this process.
+     */
+    private static function isPredefinedConstant(string $name): bool
+    {
+        static $predefined = null;
+        if ($predefined === null) {
+            $constants = \get_defined_constants(true);
+            unset($constants['user']);
+            $predefined = \array_merge(...\array_values($constants));
+        }
+
+        return \array_key_exists($name, $predefined);
     }
 
     /**

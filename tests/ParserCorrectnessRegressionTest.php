@@ -89,6 +89,8 @@ final class ParserCorrectnessRegressionTest extends TestCase
             define("NEGATIVE", -1);
             define("MAP", ["a" => -1]);
             define("CALL", foo());
+            DEFINE("FLAG", true);
+            const LIMIT = PHP_INT_MAX;
         ')->getConstants();
 
         static::assertSame(
@@ -100,6 +102,8 @@ final class ParserCorrectnessRegressionTest extends TestCase
                 'UNKNOWN'  => null,
                 'NEGATIVE' => -1,
                 'MAP'      => ['a' => -1],
+                'FLAG'     => true,
+                'LIMIT'    => \PHP_INT_MAX,
             ],
             \array_diff_key(\array_map(static fn ($constant) => $constant->value, $constants), ['CALL' => true])
         );
@@ -121,6 +125,27 @@ final class ParserCorrectnessRegressionTest extends TestCase
             ['a' => -1, 'b' => [1, -2], 'c' => ['k' => ['n' => 1.5]], 'd' => 'ab', 'e' => null, 'f' => null],
             \array_map(static fn ($parameter) => $parameter->defaultValue, $class->methods['f']->parameters)
         );
+    }
+
+    public function testArrayAppendAfterLargestKeyIsUnresolved(): void
+    {
+        $class = $this->parse('<?php class A { public $p = [' . \PHP_INT_MAX . ' => 1, 2]; public $q = 1; }')->getClass('A');
+
+        static::assertNull($class?->properties['p']->defaultValue);
+        static::assertSame(1, $class->properties['q']->defaultValue);
+    }
+
+    public function testAstOnlyDoesNotReadConstantsOfTheHostProcess(): void
+    {
+        $name = 'HOST_CONSTANT_' . \bin2hex(\random_bytes(6));
+        \define($name, 'host-value');
+
+        $source = "<?php const A = [{$name}, E_ALL]; const B = 'x' . {$name}; const C = {$name};";
+        $constants = \array_map(static fn ($constant) => $constant->value, $this->parse($source)->getConstants());
+
+        static::assertStringNotContainsString('host-value', \json_encode($constants, \JSON_THROW_ON_ERROR));
+        static::assertSame(\E_ALL, $constants['A'][1]);
+        static::assertSame('host-value', PhpCodeParser::getFromString($source)->getConstants()['C']->value);
     }
 
     public function testEnumCasesWithConstantExpressions(): void
@@ -209,7 +234,7 @@ final class ParserCorrectnessRegressionTest extends TestCase
             $padding = \str_repeat(' ', ($i * 7) % 24);
             \file_put_contents(
                 "{$directory}/f{$i}.php",
-                "<?php {$padding} class Duplicate { public \$p{$i}; } \$a = new class { public \$q{$i}; }; \$e{$i} = ;"
+                "<?php {$padding} class Only{$i} {} class Duplicate { public \$p{$i}; } \$a = new class { public \$q{$i}; }; \$e{$i} = ;"
             );
         }
 
@@ -227,7 +252,7 @@ final class ParserCorrectnessRegressionTest extends TestCase
         );
         static::assertCount(24, $sequential->getParseErrors());
         static::assertSame($sequential->getParseErrors(), $parallel->getParseErrors());
-        static::assertEqualsCanonicalizing(\array_keys($sequential->getClasses()), \array_keys($parallel->getClasses()));
+        static::assertSame(\array_keys($sequential->getClasses()), \array_keys($parallel->getClasses()));
     }
 
     /**

@@ -14,6 +14,8 @@ use voku\SimplePhpParser\Model\PHPTrait;
 
 class ParserContainer
 {
+    private const COLLECTIONS = ['traits', 'classes', 'interfaces', 'enums', 'constants', 'functions'];
+
     /**
      * @var \voku\SimplePhpParser\Model\PHPConst[]
      *
@@ -287,62 +289,62 @@ class ParserContainer
     }
 
     /**
-     * Merge the result of one parallel worker. When several files declare the same
-     * name, the last file wins, exactly as in a sequential run.
+     * Merge parallel worker results into what a sequential run produces: when several
+     * files declare the same name, the last declaration wins but keeps the position of
+     * the first one.
      *
-     * @param array<string, int> $fileOrder
+     * @param list<self>                                            $sources
+     * @param list<array<string, array<array-key, array{int, int}>>> $positions first declaration (file index, index within the file)
+     *                                                                         per source, collection and name
+     * @param array<string, int>                                    $fileOrder
      *
      * @internal
      */
-    public function mergeInFileOrder(self $source, array $fileOrder): void
+    public function mergeWorkerResults(array $sources, array $positions, array $fileOrder): void
     {
-        $merge = static function (array &$target, array $elements) use ($fileOrder): void {
-            foreach ($elements as $name => $element) {
-                $current = $target[$name] ?? null;
-                if (
-                    $current === null
-                    || ($fileOrder[$current->file ?? ''] ?? -1) <= ($fileOrder[$element->file ?? ''] ?? -1)
-                ) {
-                    $target[$name] = $element;
+        foreach (self::COLLECTIONS as $collection) {
+            $merged = [];
+            $first = [];
+            foreach ($sources as $index => $source) {
+                foreach ($source->{$collection} as $name => $element) {
+                    $position = $positions[$index][$collection][$name] ?? [\PHP_INT_MAX, 0];
+                    $first[$name] = isset($first[$name]) ? \min($first[$name], $position) : $position;
+
+                    if (
+                        !isset($merged[$name])
+                        || ($fileOrder[$merged[$name]->file ?? ''] ?? -1) <= ($fileOrder[$element->file ?? ''] ?? -1)
+                    ) {
+                        $merged[$name] = $element;
+                    }
                 }
             }
-        };
 
-        $merge($this->traits, $source->traits);
-        $merge($this->classes, $source->classes);
-        $merge($this->interfaces, $source->interfaces);
-        $merge($this->enums, $source->enums);
-        $merge($this->constants, $source->constants);
-        $merge($this->functions, $source->functions);
+            \asort($first);
+            foreach (\array_keys($first) as $name) {
+                $this->{$collection}[$name] = $merged[$name];
+            }
+        }
     }
 
     /**
-     * Restore source-file insertion order after parallel worker aggregation.
+     * Record where names that are new since the last call were declared first.
      *
-     * @param array<string, int> $fileOrder
+     * @param array<string, array<array-key, array{int, int}>> $positions
      *
      * @internal
      */
-    public function restoreFileOrder(array $fileOrder): void
+    public function recordFirstPositions(array &$positions, int $fileIndex): void
     {
-        $sort = static function (array &$elements) use ($fileOrder): void {
-            \uasort(
-                $elements,
-                static function ($left, $right) use ($fileOrder): int {
-                    $leftPosition = $left->file !== null ? ($fileOrder[$left->file] ?? \PHP_INT_MAX) : \PHP_INT_MAX;
-                    $rightPosition = $right->file !== null ? ($fileOrder[$right->file] ?? \PHP_INT_MAX) : \PHP_INT_MAX;
+        foreach (self::COLLECTIONS as $collection) {
+            $known = \count($positions[$collection] ?? []);
+            if (\count($this->{$collection}) === $known) {
+                continue;
+            }
 
-                    return $leftPosition <=> $rightPosition;
-                }
-            );
-        };
-
-        $sort($this->traits);
-        $sort($this->classes);
-        $sort($this->interfaces);
-        $sort($this->enums);
-        $sort($this->constants);
-        $sort($this->functions);
+            foreach (\array_slice(\array_keys($this->{$collection}), $known) as $index => $name) {
+                $positions[$collection][$name] = [$fileIndex, $index];
+            }
+        }
     }
 
     public function addException(\Exception $exception): void
@@ -372,7 +374,7 @@ class ParserContainer
      */
     private static function anonymousKey(BasePHPClass $element, array $existing): string
     {
-        $key = \md5(\implode("\0", [
+        $key = \hash('sha256', \implode("\0", [
             $element::class,
             $element->file ?? '',
             $element->line ?? '',
@@ -382,7 +384,7 @@ class ParserContainer
 
         // Several elements can share a position when the lexer exposes only lines.
         while (isset($existing[$key])) {
-            $key = \md5($key);
+            $key = \hash('sha256', $key);
         }
 
         return $key;

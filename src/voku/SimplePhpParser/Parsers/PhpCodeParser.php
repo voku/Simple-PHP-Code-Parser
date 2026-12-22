@@ -331,7 +331,7 @@ final class PhpCodeParser
                 $fileOrder[$codeAndFileName['fileName']] = \count($fileOrder);
             }
         }
-        $errorOrder = \array_flip(\array_keys($phpCodes));
+        $inputOrder = \array_flip(\array_keys($phpCodes));
 
         try {
             $suffix = \bin2hex(\random_bytes(8));
@@ -372,6 +372,7 @@ final class PhpCodeParser
                         $workerContainer = new ParserContainer($options);
                         $workerVisitor = new ASTVisitor($workerContainer);
                         $errors = [];
+                        $positions = [];
 
                         foreach ($partition as $key => $codeAndFileName) {
                             $response = self::process(
@@ -382,13 +383,16 @@ final class PhpCodeParser
                             );
 
                             if ($response instanceof ParserErrorHandler) {
-                                $errors[$errorOrder[$key]] = $response;
+                                $errors[$inputOrder[$key]] = $response;
                             }
+
+                            $workerContainer->recordFirstPositions($positions, $inputOrder[$key]);
                         }
 
                         $payload = \serialize([
                             'container' => $workerContainer,
                             'errors'    => $errors,
+                            'positions' => $positions,
                         ]);
                         \file_put_contents($resultFile, $payload, \LOCK_EX);
                     } catch (\Throwable) {
@@ -425,7 +429,8 @@ final class PhpCodeParser
             /**
              * @var list<array{
              *     container: ParserContainer,
-             *     errors: array<int, ParserErrorHandler>
+             *     errors: array<int, ParserErrorHandler>,
+             *     positions: array<string, array<array-key, array{int, int}>>
              * }> $workerResults
              */
             $workerResults = [];
@@ -439,9 +444,10 @@ final class PhpCodeParser
                 $decoded = \unserialize($payload, ['allowed_classes' => true]);
                 if (
                     !\is_array($decoded)
-                    || !isset($decoded['container'], $decoded['errors'])
+                    || !isset($decoded['container'], $decoded['errors'], $decoded['positions'])
                     || !$decoded['container'] instanceof ParserContainer
                     || !\is_array($decoded['errors'])
+                    || !\is_array($decoded['positions'])
                 ) {
                     return false;
                 }
@@ -452,13 +458,12 @@ final class PhpCodeParser
                     }
                 }
 
-                /** @var array{container: ParserContainer, errors: array<int, ParserErrorHandler>} $decoded */
+                /** @var array{container: ParserContainer, errors: array<int, ParserErrorHandler>, positions: array<string, array<array-key, array{int, int}>>} $decoded */
                 $workerResults[] = $decoded;
             }
 
             $errors = [];
             foreach ($workerResults as $workerResult) {
-                $parserContainer->mergeInFileOrder($workerResult['container'], $fileOrder);
                 $errors += $workerResult['errors'];
             }
 
@@ -467,7 +472,11 @@ final class PhpCodeParser
                 $parserContainer->setParseError($error);
             }
 
-            $parserContainer->restoreFileOrder($fileOrder);
+            $parserContainer->mergeWorkerResults(
+                \array_column($workerResults, 'container'),
+                \array_column($workerResults, 'positions'),
+                $fileOrder
+            );
             self::rebindParserContainerModels($parserContainer);
 
             return true;
@@ -705,12 +714,12 @@ final class PhpCodeParser
         array $parsedCode,
         ParserErrorHandler $errorHandler,
         AstPreparationVisitor $preparation,
-        bool $preserveOriginalNames = false
+        bool $keepOriginals = false
     ): void {
         $nameResolver = new NameResolver(
             $errorHandler,
             [
-                'preserveOriginalNames' => $preserveOriginalNames,
+                'preserveOriginalNames' => $keepOriginals,
             ]
         );
 
