@@ -58,6 +58,15 @@ final class BodySkippingTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('provideBodiesWithVersionDependentErrors')]
     public function testEveryErrorOfTheCompleteParseIsKept(string $body): void
     {
+        if (
+            \PHP_VERSION_ID >= 80500
+            && !\class_exists(\PhpParser\Node\Expr\BinaryOp\Pipe::class)
+            && \preg_match('/\(void\)|\|>/', $body) === 1
+        ) {
+            // The complete parse, which is the reference here, does not know these tokens of PHP 8.5.
+            self::markTestSkipped('This php-parser version cannot read PHP 8.5 syntax on PHP 8.5.');
+        }
+
         $code = "<?php function demo() {\n{$body}\n}";
         $errorHandler = new Collecting();
         self::newestParser()->parse($code, $errorHandler);
