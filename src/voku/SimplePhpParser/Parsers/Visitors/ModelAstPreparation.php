@@ -146,9 +146,11 @@ final class ModelAstPreparation
         } elseif ($node instanceof ClassConst || $node instanceof Const_) {
             $this->linkChildren($node, $node->consts);
         } elseif ($node instanceof Namespace_) {
-            $this->contexts[] = PhpDocContextConnector::createContext($node->name?->toString() ?? '', $node->stmts);
-            $this->linkChildren($node, $node->stmts);
-            foreach ($node->stmts as $statement) {
+            // Nested namespaces are an error php-parser recovers from without giving them statements.
+            $statements = (array) $node->stmts;
+            $this->contexts[] = PhpDocContextConnector::createContext($node->name?->toString() ?? '', $statements);
+            $this->linkChildren($node, $statements);
+            foreach ($statements as $statement) {
                 $this->linkDirectCalls($statement);
             }
         }

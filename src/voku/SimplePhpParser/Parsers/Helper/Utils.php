@@ -6,11 +6,15 @@ namespace voku\SimplePhpParser\Parsers\Helper;
 
 use PhpParser\ConstExprEvaluationException;
 use PhpParser\ConstExprEvaluator;
+use PhpParser\Error;
+use PhpParser\Node\Arg;
+use PhpParser\Node\Const_;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Expr\UnaryMinus;
 use PhpParser\Node\Name;
+use PhpParser\Node\Scalar;
 use PhpParser\PrettyPrinter\Standard;
 use RecursiveArrayIterator;
 use RecursiveIteratorIterator;
@@ -86,68 +90,11 @@ final class Utils
         ?string $classStr = null,
         ?ParserContainer $parserContainer = null
     ) {
-        if (\property_exists($node, 'value')) {
-            /** @psalm-suppress UndefinedPropertyFetch - false-positive ? */
-            if (\is_object($node->value)) {
-                \assert($node->value instanceof \PhpParser\Node);
+        if ($node instanceof Arg || $node instanceof Const_) {
+            return self::getPhpParserValueFromNode($node->value, $classStr, $parserContainer);
+        }
 
-                if (
-                    \in_array('value', $node->value->getSubNodeNames(), true)
-                    &&
-                    \property_exists($node->value, 'value')
-                ) {
-                    return $node->value->value;
-                }
-
-                if (
-                    \in_array('expr', $node->value->getSubNodeNames(), true)
-                    &&
-                    \property_exists($node->value, 'expr')
-                ) {
-                    $exprTmp = $node->value->expr;
-                    if (\property_exists($exprTmp, 'value')) {
-                        if (
-                            $node->value instanceof UnaryMinus
-                            &&
-                            (\is_int($exprTmp->value) || \is_float($exprTmp->value))
-                        ) {
-                            return -$exprTmp->value;
-                        }
-                    }
-                }
-
-                if (
-                    \in_array('name', $node->value->getSubNodeNames(), true)
-                    &&
-                    \property_exists($node->value, 'name')
-                    &&
-                    $node->value->name
-                ) {
-                    if ($node->value instanceof Expr\ConstFetch) {
-                        $constantValue = self::getPhpParserValueFromNode($node->value, $classStr, $parserContainer);
-                        if ($constantValue !== self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
-                            return $constantValue;
-                        }
-                    }
-
-                    if ($node->value->name instanceof \PhpParser\Node\Name) {
-                        $value = $node->value->name->toString();
-                    } else {
-                        $value = \is_string($node->value->name) ? $node->value->name : (string) $node->value->name;
-                    }
-                    return $value === 'null' ? null : $value;
-                }
-
-                // Never hand out AST nodes as values: evaluate the expression, or
-                // report it as unresolvable.
-                return $node->value instanceof Expr
-                    ? self::getPhpParserValueFromNode($node->value, $classStr, $parserContainer)
-                    : self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
-            }
-
-            /**
-             * @psalm-suppress UndefinedPropertyFetch - false-positive from psalm
-             */
+        if ($node instanceof Scalar && \property_exists($node, 'value')) {
             return $node->value;
         }
 
@@ -187,7 +134,12 @@ final class Utils
             $className = $node->class->toString();
             $constantName = $node->name->name;
 
-            if ($className === 'self' || $className === 'static') {
+            $specialClassName = \strtolower($className);
+            if ($specialClassName === 'parent') {
+                return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+            }
+
+            if ($specialClassName === 'self' || $specialClassName === 'static') {
                 if ($classStr === null || $parserContainer === null) {
                     return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
                 }
@@ -197,7 +149,7 @@ final class Utils
 
             $className = '\\' . \ltrim($className, '\\');
 
-            if ($node->name->name === 'class') {
+            if (\strtolower($constantName) === 'class') {
                 return $className;
             }
 
@@ -205,16 +157,18 @@ final class Utils
             // this process. A parse run that opted out of reflection enrichment gets
             // the unresolved placeholder instead of an autoload.
             if (
-                ($parserContainer === null || $parserContainer->options()->reflectionEnrichment)
-                &&
-                \class_exists($className, true)
+                $parserContainer === null
+                || $parserContainer->options()->reflectionEnrichment
             ) {
                 try {
-                    return \constant($className . '::' . $node->name->name);
-                } catch (\Error $e) {
+                    if (\class_exists($className, true)) {
+                        return \constant($className . '::' . $constantName);
+                    }
+                } catch (\Throwable $e) {
                     // constant() enforces the constant's visibility against
                     // this calling scope, so a private/protected constant
                     // throws \Error instead of returning its value here.
+                    // An autoloader can throw anything.
                     return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
                 }
             }
@@ -787,6 +741,8 @@ final class Utils
      * @param \PhpParser\Node\AttributeGroup[]                          $attrGroups
      * @param \voku\SimplePhpParser\Parsers\Helper\ParserContainer|null $parserContainer
      *
+     * @throws Error for an attribute PHP rejects
+     *
      * @return PHPAttribute[]
      */
     public static function extractAttributesFromAstNode(array $attrGroups, ?ParserContainer $parserContainer = null): array
@@ -809,6 +765,11 @@ final class Utils
 
                 $arguments = [];
                 foreach ($attr->args as $arg) {
+                    // php-parser accepts "#[Attr(...)]", PHP does not.
+                    if (!$arg instanceof Arg) {
+                        throw new Error('Cannot create Closure as attribute argument', $attr->getAttributes());
+                    }
+
                     $argValue = self::getPhpAttributeArgumentValue($arg->value, $parserContainer);
 
                     if ($arg->name !== null) {

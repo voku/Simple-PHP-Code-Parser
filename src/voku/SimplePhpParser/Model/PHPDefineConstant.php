@@ -44,10 +44,11 @@ class PHPDefineConstant extends PHPConst
         $valueNode = $node->args[1] ?? null;
         $value = $valueNode instanceof Arg
             ? Utils::getPhpParserValueFromNode($valueNode, null, $this->parserContainer)
-            : null;
-        $this->value = $value === Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER ? null : $value;
-
-        $this->type = Utils::normalizePhpType(\gettype($this->value));
+            : Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+        if ($value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
+            $this->value = $value;
+            $this->type = Utils::normalizePhpType(\gettype($value));
+        }
 
         $this->collectTags($node);
 
