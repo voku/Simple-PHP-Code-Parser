@@ -156,6 +156,41 @@ final class ConstantReferenceTest extends TestCase
         static::assertSame(8, $container->getInterface($namespace . '\Limits')?->constants['NEXT']->value);
     }
 
+    public function testASourceNewerThanTheLoadedClassKeepsMatchingValuesAndTypes(): void
+    {
+        $model = PhpCodeParser::getFromString(
+            '<?php namespace voku\tests; class LoadedConstantReferences {
+                public static $property = [Missing::KEY => 2];
+                public function method($parameter = [Missing::KEY => 2]) {}
+            }'
+        )->getClass(LoadedConstantReferences::class);
+
+        $property = $model?->properties['property'];
+        $parameter = $model?->methods['method']->parameters['parameter'];
+        static::assertSame([1, 'int'], [$property?->defaultValue, $property?->typeFromDefaultValue]);
+        static::assertSame([1, 'int'], [$parameter?->defaultValue, $parameter?->typeFromDefaultValue]);
+    }
+
+    public function testAPrivateConstantOfAParentIsNotInherited(): void
+    {
+        // The parent class is loaded, see below, but the class itself is not.
+        $constants = PhpCodeParser::getFromString(
+            '<?php namespace voku\tests;
+            class LoadedConstantReferences {
+                protected const PROTECTED = "";
+                private const PRIVATE = "";
+            }
+            class NotLoadedConstantReferences extends LoadedConstantReferences {
+                const OF_PROTECTED = self::PROTECTED;
+                const OF_PRIVATE = self::PRIVATE;
+            }'
+        )->getClass('voku\tests\NotLoadedConstantReferences')->constants ?? [];
+
+        static::assertSame('protected', $constants['OF_PROTECTED']->value);
+        static::assertNull($constants['OF_PRIVATE']->value);
+        static::assertNull($constants['OF_PRIVATE']->type);
+    }
+
     public function testUnresolvedArrayElementsAreNull(): void
     {
         $class = $this->parse('<?php class Demo {
@@ -389,5 +424,18 @@ final class ConstantReferenceTest extends TestCase
         self::assertNull($constants['TOO_LARGE']->value);
         self::assertNull($constants['INVALID']->value);
         self::assertSame('array', $constants['INVALID']->type);
+    }
+}
+
+class LoadedConstantReferences
+{
+    public static int $property = 1;
+
+    protected const PROTECTED = 'protected';
+    private const PRIVATE = 'private';
+
+    public function method(int $parameter = 1): string
+    {
+        return self::PRIVATE . $parameter;
     }
 }

@@ -140,14 +140,21 @@ final class Utils
             ) {
                 // The class that contains the reference has been loaded already, or loading
                 // it is not safe, see BasePHPClass::canAutoloadFromPhpNode().
-                $mayLoad = $classStr === null || \strcasecmp($className, '\\' . \ltrim($classStr, '\\')) !== 0;
+                $isOwnConstant = $classStr !== null && \strcasecmp($className, '\\' . \ltrim($classStr, '\\')) === 0;
 
                 try {
-                    if (\class_exists($className, $mayLoad)) {
-                        // Unlike constant(), reflection reads what only the class itself can access.
-                        return $isEnclosingClass || !$mayLoad
-                            ? (new \ReflectionClassConstant($className, $constantName))->getValue()
-                            : \constant($className . '::' . $constantName);
+                    if (\class_exists($className, !$isOwnConstant)) {
+                        if (!$isEnclosingClass && !$isOwnConstant) {
+                            return \constant($className . '::' . $constantName);
+                        }
+
+                        // Unlike constant(), reflection reads what only the class itself can
+                        // access, but the private constants of a parent are not among that.
+                        $constant = new \ReflectionClassConstant($className, $constantName);
+
+                        return $isOwnConstant || !$constant->isPrivate()
+                            ? $constant->getValue()
+                            : self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
                     }
                 } catch (\Throwable $e) {
                     // constant() enforces the constant's visibility against

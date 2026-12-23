@@ -108,8 +108,10 @@ class PHPParameter extends BasePHPElement
             $defaultValue = Utils::getPhpParserValueFromNode($parameter->default, $classStr, $this->parserContainer);
             if ($defaultValue !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
                 $this->defaultValue = $defaultValue;
+                $this->typeFromDefaultValue = self::typeOfValue($parameter->default, $defaultValue);
             }
-            $this->typeFromDefaultValue = self::typeOfValue($parameter->default, $defaultValue) ?? $this->typeFromDefaultValue;
+            // Reflection can have read a value and its type already.
+            $this->typeFromDefaultValue ??= self::typeOfValue($parameter->default, $defaultValue);
         }
 
         $this->is_vararg = $parameter->variadic;
