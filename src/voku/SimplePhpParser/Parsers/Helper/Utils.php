@@ -106,6 +106,10 @@ final class Utils
                 }
 
                 $value = self::getPhpParserValueFromNode($item->value, $classStr, $parserContainer);
+                if ($value === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
+                    $value = null;
+                }
+
                 $key = $item->key === null
                     ? null
                     : self::getPhpParserValueFromNode($item->key, $classStr, $parserContainer);
@@ -160,8 +164,12 @@ final class Utils
                 $parserContainer === null
                 || $parserContainer->options()->reflectionEnrichment
             ) {
+                // The class that contains the reference has been loaded already, or loading
+                // it is not safe, see BasePHPClass::canAutoloadFromPhpNode().
+                $isEnclosingClass = $classStr !== null && \strcasecmp($className, '\\' . \ltrim($classStr, '\\')) === 0;
+
                 try {
-                    if (\class_exists($className, true)) {
+                    if (\class_exists($className, !$isEnclosingClass)) {
                         return \constant($className . '::' . $constantName);
                     }
                 } catch (\Throwable $e) {

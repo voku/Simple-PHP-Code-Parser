@@ -686,11 +686,19 @@ final class PhpCodeParser
 
             // Pass 2: extract model objects from the already-resolved AST. Only the
             // nodes recorded during pass 1 can matter, so no second tree walk.
+            $unreadable = [];
             foreach ($preparation->getCandidates() as $candidate) {
+                // Constants are attached by class name, which another declaration can share.
+                $owner = $candidate instanceof Node\Const_ ? $candidate->getAttribute('parent')?->getAttribute('parent') : null;
+                if ($owner !== null && isset($unreadable[\spl_object_id($owner)])) {
+                    continue;
+                }
+
                 try {
                     $visitor->enterNode($candidate);
                 } catch (\Throwable $exception) {
                     // One unreadable declaration must not cost the models of all other files.
+                    $unreadable[\spl_object_id($candidate)] = true;
                     $errorHandler->handleError(self::createModelError($exception, $fileName, $candidate));
                 }
             }

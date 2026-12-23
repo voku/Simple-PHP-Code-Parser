@@ -2,10 +2,12 @@
 
 ### 0.22.19 (unreleased)
 
-- fix (behavior change): constants that refer to something else no longer have the name of their target as value. `const A = Foo::BAR`, `const B = Suit::Hearts->value` or `define('C', foo())` returned `'BAR'`, `'value'` and `'foo'`; now the value is resolved, or `null` if it is unknown. `::class` resolves to the class name with a leading backslash, like in property and parameter defaults. With reflection enrichment the real values are read, including enum cases; `ParserOptions::astOnly()` still loads no code, so references to other constants are `null` there
+- fix (behavior change): constants that refer to something else no longer have the name of their target as value. `const A = Foo::BAR`, `const B = Suit::Hearts->value` or `define('C', foo())` returned `'BAR'`, `'value'` and `'foo'`; now the value is resolved, or `null` if it is unknown. `::class` resolves to the class name with a leading backslash, like in property and parameter defaults. With reflection enrichment the real values are read, including enum cases, for which referenced classes are loaded like for property and parameter defaults; `ParserOptions::astOnly()` still loads no code, so references to other constants are `null` there
 - fix (behavior change): the `type` of a constant without a type declaration is `null` instead of `'string'` or `'null'` if its value is unknown; `'null'` now always means that the value is `null`
 - fix: valid constants with dynamic names, such as `self::{'BAR'}` or `(new A)->{'b'}`, no longer abort the parse
 - fix: a declaration whose model cannot be read, such as a class with the invalid attribute `#[Attr(...)]`, is reported by `getParseErrors()` with its file and line instead of aborting the parse of all files; nested namespaces no longer abort it either
+- fix: elements of an array value that cannot be resolved are `null` instead of an internal placeholder string
+- fix: a reference such as `self::X` no longer loads the class it is in if that class uses syntax newer than the running PHP
 - fix: `parent::class` in property and parameter defaults is `null` instead of `'\parent'`, and `SELF::X` and `Foo::CLASS` are recognized in any case
 - fix: an autoloader that throws while a referenced constant is resolved leaves the value unknown instead of aborting the parse
 

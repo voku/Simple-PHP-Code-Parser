@@ -181,18 +181,17 @@ class PHPConst extends BasePHPElement
      */
     private function readValueFromPhpNode(Const_ $node, mixed $classNode): mixed
     {
-        /** @var class-string|null $className */
-        $className = $classNode instanceof ClassLike ? (self::getFQN($classNode) ?: null) : null;
+        $className = $classNode instanceof ClassLike ? self::getFQN($classNode) : '';
 
         // In a trait, "self" is the class that uses it.
-        $value = Utils::getPhpParserValueFromNode($node, $classNode instanceof Trait_ ? null : $className, $this->parserContainer);
-        if (
-            $value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER
-            || $className === null
-            || !$this->reflectionEnrichmentEnabled()
-            // Never load the class here: whether that is safe has been decided for the whole class.
-            || !(\class_exists($className, false) || \interface_exists($className, false))
-        ) {
+        $classStr = $className === '' || $classNode instanceof Trait_ ? null : $className;
+        $value = Utils::getPhpParserValueFromNode($node, $classStr, $this->parserContainer);
+        if ($value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER || !$this->reflectionEnrichmentEnabled()) {
+            return $value;
+        }
+
+        // Never load the class here: whether that is safe has been decided for the whole class.
+        if (!\class_exists($className, false) && !\interface_exists($className, false)) {
             return $value;
         }
 

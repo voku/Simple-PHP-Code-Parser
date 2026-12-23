@@ -121,10 +121,19 @@ final class ConstantReferenceTest extends TestCase
                 const CASE_ = Status::Active;
             }
         ";
-        eval($source);
-
-        $container = PhpCodeParser::getFromString('<?php ' . $source);
+        $file = \sys_get_temp_dir() . "/{$namespace}.php";
+        \file_put_contents($file, '<?php ' . $source);
+        try {
+            require_once $file;
+            $container = PhpCodeParser::getFromFile($file);
+        } finally {
+            \unlink($file);
+        }
         static::assertSame([], $container->getParseErrors());
+
+        // The source can be newer than the loaded class.
+        $newer = PhpCodeParser::getFromString("<?php namespace {$namespace}; class Demo { const ADDED = parent::OPEN; }");
+        static::assertNull($newer->getClass($namespace . '\Demo')->constants['ADDED']->value ?? null);
 
         $values = \array_map(
             static fn ($constant): array => [$constant->value, $constant->type],
@@ -145,6 +154,81 @@ final class ConstantReferenceTest extends TestCase
         }
         static::assertSame($expected, $values);
         static::assertSame(8, $container->getInterface($namespace . '\Limits')?->constants['NEXT']->value);
+    }
+
+    public function testUnresolvedArrayElementsAreNull(): void
+    {
+        $class = $this->parse('<?php class Demo {
+            const LIST_ = [Missing::X, ["nested" => Missing::Y], 1];
+            public $property = [Missing::X, 2];
+            function method($parameter = [Missing::X, 3]) {}
+        }')->getClass('Demo');
+
+        static::assertNotNull($class);
+        static::assertSame([null, ['nested' => null], 1], $class->constants['LIST_']->value);
+        static::assertSame([null, 2], $class->properties['property']->defaultValue);
+        static::assertSame([null, 3], $class->methods['method']->parameters['parameter']->defaultValue);
+    }
+
+    public function testReferencesDoNotLoadTheClassTheyAreIn(): void
+    {
+        $requested = [];
+        $loader = static function (string $class) use (&$requested): void {
+            $requested[] = $class;
+        };
+
+        // The syntax is newer than the running PHP, for which reason the class is not loaded.
+        $newerSyntax = match (true) {
+            \PHP_VERSION_ID < 80300 => 'const int TYPED = 1;',
+            // php-parser 4 does not know asymmetric visibility.
+            \PHP_VERSION_ID < 80400 && \method_exists(\PhpParser\Node\Stmt\Property::class, 'isPrivateSet') => 'public private(set) int $asymmetric = 1;',
+            default => null,
+        };
+        if ($newerSyntax === null) {
+            static::markTestSkipped('This PHP version can load every class php-parser knows.');
+        }
+
+        \spl_autoload_register($loader, true, true);
+        try {
+            PhpCodeParser::getFromString("<?php class NewerSyntax {
+                {$newerSyntax}
+                const A = 1;
+                const B = self::A;
+                const C = NewerSyntax::A;
+                public \$property = self::A;
+                function method(\$parameter = newersyntax::A, \$other = OtherClass::A) {}
+            }");
+        } finally {
+            \spl_autoload_unregister($loader);
+        }
+
+        static::assertNotContains('newersyntax', \array_map('strtolower', $requested));
+        static::assertContains('OtherClass', $requested);
+    }
+
+    public function testConstantsOfAnUnreadableClassAreNotAddedToAnotherClassOfThatName(): void
+    {
+        foreach (['class', 'interface', 'trait', 'enum'] as $type) {
+            $container = $this->parse("<?php
+                if (X) {
+                    {$type} Twice { const ORIGINAL = 1; const BOTH = 1; }
+                } else {
+                    #[Attr(...)]
+                    {$type} Twice { const FOREIGN = 2; const BOTH = 2; }
+                }
+            ");
+            $model = $container->getClass('Twice')
+                ?? $container->getInterface('Twice')
+                ?? $container->getTrait('Twice')
+                ?? $container->getEnum('Twice');
+
+            static::assertCount(1, $container->getParseErrors(), $type);
+            static::assertSame(
+                ['ORIGINAL' => 1, 'BOTH' => 1],
+                \array_map(static fn ($constant) => $constant->value, $model->constants ?? []),
+                $type
+            );
+        }
     }
 
     public function testAFailingAutoloaderLeavesTheValueUnresolved(): void
