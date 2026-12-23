@@ -98,35 +98,8 @@ final class Utils
             return $node->value;
         }
 
-        if ($node instanceof \PhpParser\Node\Expr\Array_) {
-            $defaultValue = [];
-            foreach ($node->items as $item) {
-                if ($item === null) {
-                    continue;
-                }
-
-                $value = self::getPhpParserValueFromNode($item->value, $classStr, $parserContainer);
-                if ($value === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
-                    $value = null;
-                }
-
-                $key = $item->key === null
-                    ? null
-                    : self::getPhpParserValueFromNode($item->key, $classStr, $parserContainer);
-
-                if ($key === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER || (!\is_int($key) && !\is_string($key))) {
-                    if (\array_key_exists(\PHP_INT_MAX, $defaultValue)) {
-                        // PHP itself rejects appending after the largest key.
-                        return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
-                    }
-
-                    $defaultValue[] = $value;
-                } else {
-                    $defaultValue[$key] = $value;
-                }
-            }
-
-            return $defaultValue;
+        if ($node instanceof Array_) {
+            return self::getArrayValueFromNode($node, $classStr, $parserContainer);
         }
 
         if ($node instanceof \PhpParser\Node\Expr\ClassConstFetch) {
@@ -143,7 +116,8 @@ final class Utils
                 return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
             }
 
-            if ($specialClassName === 'self' || $specialClassName === 'static') {
+            $isEnclosingClass = $specialClassName === 'self' || $specialClassName === 'static';
+            if ($isEnclosingClass) {
                 if ($classStr === null || $parserContainer === null) {
                     return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
                 }
@@ -166,11 +140,14 @@ final class Utils
             ) {
                 // The class that contains the reference has been loaded already, or loading
                 // it is not safe, see BasePHPClass::canAutoloadFromPhpNode().
-                $isEnclosingClass = $classStr !== null && \strcasecmp($className, '\\' . \ltrim($classStr, '\\')) === 0;
+                $mayLoad = $classStr === null || \strcasecmp($className, '\\' . \ltrim($classStr, '\\')) !== 0;
 
                 try {
-                    if (\class_exists($className, !$isEnclosingClass)) {
-                        return \constant($className . '::' . $constantName);
+                    if (\class_exists($className, $mayLoad)) {
+                        // Unlike constant(), reflection reads what only the class itself can access.
+                        return $isEnclosingClass || !$mayLoad
+                            ? (new \ReflectionClassConstant($className, $constantName))->getValue()
+                            : \constant($className . '::' . $constantName);
                     }
                 } catch (\Throwable $e) {
                     // constant() enforces the constant's visibility against
@@ -234,6 +211,65 @@ final class Utils
         }
 
         return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+    }
+
+    /**
+     * An unknown element is null, but an unknown key or an unknown spread array would
+     * change the keys of other elements, so that nothing is known about the array.
+     *
+     * @phpstan-param class-string|null $classStr
+     *
+     * @return array<mixed>|string Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER if the array is unknown
+     */
+    private static function getArrayValueFromNode(
+        Array_ $node,
+        ?string $classStr,
+        ?ParserContainer $parserContainer
+    ): array|string {
+        $result = [];
+        foreach ($node->items as $item) {
+            if ($item === null) {
+                continue;
+            }
+
+            $value = self::getPhpParserValueFromNode($item->value, $classStr, $parserContainer);
+            if ($item->unpack) {
+                if (!\is_array($value)) {
+                    return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+                }
+                $elements = $value;
+            } else {
+                $elements = [$value === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER ? null : $value];
+            }
+
+            if ($item->key !== null) {
+                $key = self::getPhpParserValueFromNode($item->key, $classStr, $parserContainer);
+                if (
+                    $key === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER
+                    || ($key !== null && !\is_scalar($key))
+                    || (\is_float($key) && !(\abs($key) < \PHP_INT_MAX))
+                ) {
+                    return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+                }
+                // PHP converts these too, but reports some of them as deprecated.
+                $result[\is_bool($key) || \is_float($key) ? (int) $key : (string) $key] = $elements[0];
+
+                continue;
+            }
+
+            foreach ($elements as $key => $element) {
+                if (\is_string($key)) {
+                    $result[$key] = $element;
+                } elseif (\array_key_exists(\PHP_INT_MAX, $result)) {
+                    // PHP itself rejects appending after the largest key.
+                    return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
+                } else {
+                    $result[] = $element;
+                }
+            }
+        }
+
+        return $result;
     }
 
     /**

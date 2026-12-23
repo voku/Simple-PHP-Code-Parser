@@ -153,9 +153,8 @@ class PHPProperty extends BasePHPElement
             $defaultValue = Utils::getPhpParserValueFromNode($propertyItem->default, $classStr, $this->parserContainer);
             if ($defaultValue !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
                 $this->defaultValue = $defaultValue;
-
-                $this->typeFromDefaultValue = Utils::normalizePhpType(\gettype($this->defaultValue));
             }
+            $this->typeFromDefaultValue = self::typeOfValue($propertyItem->default, $defaultValue) ?? $this->typeFromDefaultValue;
         }
 
         if ($node->isPrivate()) {
@@ -222,8 +221,8 @@ class PHPProperty extends BasePHPElement
             $defaultValue = Utils::getPhpParserValueFromNode($parameter->default, $classStr, $this->parserContainer);
             if ($defaultValue !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
                 $this->defaultValue = $defaultValue;
-                $this->typeFromDefaultValue = Utils::normalizePhpType(\gettype($this->defaultValue));
             }
+            $this->typeFromDefaultValue = self::typeOfValue($parameter->default, $defaultValue) ?? $this->typeFromDefaultValue;
         }
 
         if (!empty($parameter->attrGroups)) {

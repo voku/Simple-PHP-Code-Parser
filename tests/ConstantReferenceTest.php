@@ -364,4 +364,30 @@ final class ConstantReferenceTest extends TestCase
     {
         return PhpCodeParser::getFromString($code, options: ParserOptions::astOnly());
     }
+
+    /**
+     * Newer PHP versions report some of these keys as deprecated, so they are not loaded
+     * to compare them like in DifferentialConstantValueTest.
+     */
+    public function testArrayKeysAreConvertedLikePhpDoes(): void
+    {
+        $constants = PhpCodeParser::getFromString(
+            <<<'PHP'
+                <?php
+                class ArrayKeys
+                {
+                    const CONVERTED = [null => 'a', 1.9 => 'b', '3' => 'c', 'd'];
+                    const TOO_LARGE = [1e100 => 'a'];
+                    const INVALID = [[] => 'a'];
+                }
+                PHP,
+            options: ParserOptions::astOnly()
+        )->getClass('ArrayKeys')?->constants;
+
+        self::assertNotNull($constants);
+        self::assertSame(['' => 'a', 1 => 'b', 3 => 'c', 4 => 'd'], $constants['CONVERTED']->value);
+        self::assertNull($constants['TOO_LARGE']->value);
+        self::assertNull($constants['INVALID']->value);
+        self::assertSame('array', $constants['INVALID']->type);
+    }
 }

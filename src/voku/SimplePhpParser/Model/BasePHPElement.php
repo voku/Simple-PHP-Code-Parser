@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace voku\SimplePhpParser\Model;
 
 use PhpParser\Node;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\NodeAbstract;
@@ -114,6 +116,19 @@ abstract class BasePHPElement
      * @return $this
      */
     abstract public function readObjectFromPhpNode($mixed_1, $mixed_2 = null);
+
+    /**
+     * The type of a value read by Utils::getPhpParserValueFromNode(), null if it is unknown.
+     */
+    protected static function typeOfValue(Expr $expression, mixed $value): ?string
+    {
+        if ($value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
+            return Utils::normalizePhpType(\gettype($value));
+        }
+
+        // An array is one, no matter whether its content is known.
+        return $expression instanceof Array_ ? 'array' : null;
+    }
 
     protected function getConstantFQN(NodeAbstract $node, string $nodeName): string
     {

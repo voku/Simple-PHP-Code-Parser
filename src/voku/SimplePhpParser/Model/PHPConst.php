@@ -65,8 +65,7 @@ class PHPConst extends BasePHPElement
         $parentNode = $node->getAttribute('parent');
 
         $value = $this->readValueFromPhpNode($node, $parentNode instanceof ClassConst ? $parentNode->getAttribute('parent') : null);
-        $isKnown = $value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
-        $this->value = $isKnown ? $value : null;
+        $this->value = $value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER ? $value : null;
 
         // The PHPDoc comment and attributes belong to the `const` statement, which one
         // constant owns exclusively only when it is the statement's single item.
@@ -107,8 +106,8 @@ class PHPConst extends BasePHPElement
             }
         }
 
-        if ($this->type === null && $isKnown) {
-            $this->type = Utils::normalizePhpType(\gettype($this->value));
+        if ($this->type === null) {
+            $this->type = self::typeOfValue($node->value, $value);
         }
 
         $this->collectTags($node);
