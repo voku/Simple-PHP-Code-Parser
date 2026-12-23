@@ -7,8 +7,10 @@ namespace voku\SimplePhpParser\Model;
 use PhpParser\Node\Const_;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassConst;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Const_ as ConstStatement;
 use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\Node\Stmt\Trait_;
 use PhpParser\NodeAbstract;
 use ReflectionClassConstant;
 use voku\SimplePhpParser\Parsers\Helper\Utils;
@@ -20,9 +22,13 @@ class PHPConst extends BasePHPElement
     public ?string $parentName = null;
 
     /**
-     * @var array|bool|float|int|string|null
+     * null if the value is null or unknown; $type is only null in the latter case.
      *
-     * @phpstan-var scalar|array<scalar>|null
+     * An enum case is only known with reflection enrichment.
+     *
+     * @var array|bool|float|int|string|\UnitEnum|null
+     *
+     * @phpstan-var scalar|array<mixed>|\UnitEnum|null
      */
     public $value;
 
@@ -56,10 +62,10 @@ class PHPConst extends BasePHPElement
 
         $this->name = $this->getConstantFQN($node, $node->name->name);
 
-        $valueTmp = Utils::getPhpParserValueFromNode($node, null, $this->parserContainer);
-        $this->value = $valueTmp === Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER ? null : $valueTmp;
-
         $parentNode = $node->getAttribute('parent');
+
+        $value = $this->readValueFromPhpNode($node, $parentNode instanceof ClassConst ? $parentNode->getAttribute('parent') : null);
+        $this->value = $value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER ? $value : null;
 
         // The PHPDoc comment and attributes belong to the `const` statement, which one
         // constant owns exclusively only when it is the statement's single item.
@@ -101,7 +107,7 @@ class PHPConst extends BasePHPElement
         }
 
         if ($this->type === null) {
-            $this->type = Utils::normalizePhpType(\gettype($this->value));
+            $this->type = self::typeOfValue($node->value, $value);
         }
 
         $this->collectTags($node);
@@ -167,6 +173,33 @@ class PHPConst extends BasePHPElement
         $this->attributes = Utils::extractAttributesFromReflection($constant);
 
         return $this;
+    }
+
+    /**
+     * @return mixed Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER if the value is unknown
+     */
+    private function readValueFromPhpNode(Const_ $node, mixed $classNode): mixed
+    {
+        $className = $classNode instanceof ClassLike ? self::getFQN($classNode) : '';
+
+        // In a trait, "self" is the class that uses it.
+        $classStr = $className === '' || $classNode instanceof Trait_ ? null : $className;
+        $value = Utils::getPhpParserValueFromNode($node, $classStr, $this->parserContainer);
+        if ($value !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER || !$this->reflectionEnrichmentEnabled()) {
+            return $value;
+        }
+
+        // Never load the class here: whether that is safe has been decided for the whole class.
+        if (!\class_exists($className, false) && !\interface_exists($className, false)) {
+            return $value;
+        }
+
+        try {
+            return (new ReflectionClassConstant($className, $this->name))->getValue();
+        } catch (\Throwable) {
+            // The loaded class is another version of it, or evaluating the constant fails.
+            return $value;
+        }
     }
 
     protected function getConstantFQN(NodeAbstract $node, string $nodeName): string

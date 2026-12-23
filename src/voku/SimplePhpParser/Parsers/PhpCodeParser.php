@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace voku\SimplePhpParser\Parsers;
 
 use FilesystemIterator;
+use PhpParser\Error;
 use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
@@ -676,16 +678,32 @@ final class PhpCodeParser
         // Pass 1: ASTVisitor reads class members eagerly when it enters a class-like
         // node, so all names have to be resolved before model extraction.
         $preparation = new ModelAstPreparation(new NameResolver($errorHandler, ['preserveOriginalNames' => false]));
-        $preparation->prepare($parsedCode);
 
         $visitor->fileName = $fileName;
 
         try {
+            $preparation->prepare($parsedCode);
+
             // Pass 2: extract model objects from the already-resolved AST. Only the
             // nodes recorded during pass 1 can matter, so no second tree walk.
+            $unreadable = [];
             foreach ($preparation->getCandidates() as $candidate) {
-                $visitor->enterNode($candidate);
+                // Constants are attached by class name, which another declaration can share.
+                $owner = $candidate instanceof Node\Const_ ? $candidate->getAttribute('parent')?->getAttribute('parent') : null;
+                if ($owner !== null && isset($unreadable[\spl_object_id($owner)])) {
+                    continue;
+                }
+
+                try {
+                    $visitor->enterNode($candidate);
+                } catch (\Throwable $exception) {
+                    // One unreadable declaration must not cost the models of all other files.
+                    $unreadable[\spl_object_id($candidate)] = true;
+                    $errorHandler->handleError(self::createModelError($exception, $fileName, $candidate));
+                }
             }
+        } catch (\Throwable $exception) {
+            $errorHandler->handleError(self::createModelError($exception, $fileName));
         } finally {
             $preparation->releaseParentLinks();
         }
@@ -693,6 +711,18 @@ final class PhpCodeParser
         // The parser recovers from many syntax errors. The models of such a partial
         // AST are kept, but the caller has to learn that the source was broken.
         return $errorHandler->hasErrors() ? $errorHandler : $parserContainer;
+    }
+
+    private static function createModelError(\Throwable $exception, ?string $fileName, ?Node $node = null): Error
+    {
+        $isParserError = $exception instanceof Error;
+        $line = $isParserError ? $exception->getStartLine() : ($node?->getStartLine() ?? -1);
+
+        return new Error(
+            'Could not read the declaration' . ($fileName === null ? '' : ' in ' . $fileName) . ': '
+                . ($isParserError ? $exception->getRawMessage() : $exception::class . ': ' . $exception->getMessage()),
+            $line > 0 ? ['startLine' => $line] : []
+        );
     }
 
     /**
