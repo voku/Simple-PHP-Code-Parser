@@ -1,15 +1,15 @@
 # Changelog
 
-### 0.22.19 (unreleased)
+### 0.22.19 (2026-12-23)
 
 - fix (behavior change): constants that refer to something else no longer have the name of their target as value. `const A = Foo::BAR`, `const B = Suit::Hearts->value` or `define('C', foo())` returned `'BAR'`, `'value'` and `'foo'`; now the value is resolved, or `null` if it is unknown. `::class` resolves to the class name with a leading backslash, like in property and parameter defaults. With reflection enrichment the real values are read, including enum cases, for which referenced classes are loaded like for property and parameter defaults; `ParserOptions::astOnly()` still loads no code, so references to other constants are `null` there
 - fix (behavior change): the `type` of a constant without a type declaration is `null` instead of `'string'` or `'null'` if its value is unknown; `'null'` now always means that the value is `null`
-- fix: valid constants with dynamic names, such as `self::{'BAR'}` or `(new A)->{'b'}`, no longer abort the parse
-- fix: a declaration whose model cannot be read, such as a class with the invalid attribute `#[Attr(...)]`, is reported by `getParseErrors()` with its file and line instead of aborting the parse of all files; nested namespaces no longer abort it either
-- fix: elements of an array value that cannot be resolved are `null` instead of an internal placeholder string
 - fix (behavior change): array values have the keys PHP gives them. `[...self::LIST]` is unpacked instead of nested, `true`, `1.9` and `null` as keys become `1`, `1` and `''`, and an array with a key or an unpacked array that cannot be resolved is `null` (its type is still `array`) instead of getting made-up keys
 - fix (behavior change): constants from `define()` have the name that was passed to it, because PHP ignores the namespace of the call. `define('FOO', 1)` in the namespace `N` is `FOO` instead of `\N\FOO`, and no longer replaces the constant of a `const FOO` in that namespace
 - fix (behavior change): syntax errors in `getParseErrors()` start with the file and line of the source, such as `src/Foo.php:12 | Syntax error, unexpected ';' on line 12`, or `?:12` for source code without a file, instead of a path and line inside of php-parser. That path is also gone from the exceptions of `getAstFromString()`, `getAstFromFile()` and the `getFileInfo*()` methods
+- fix: valid constants with dynamic names, such as `self::{'BAR'}` or `(new A)->{'b'}`, no longer abort the parse
+- fix: a declaration whose model cannot be read, such as a class with the invalid attribute `#[Attr(...)]`, is reported by `getParseErrors()` with its file and line instead of aborting the parse of all files; nested namespaces no longer abort it either
+- fix: elements of an array value that cannot be resolved are `null` instead of an internal placeholder string
 - fix: private and protected constants referenced through `self::` in property and parameter defaults are resolved if the class is loaded
 - fix: a reference such as `self::X` no longer loads the class it is in if that class uses syntax newer than the running PHP
 - fix: `parent::class` in property and parameter defaults is `null` instead of `'\parent'`, and `SELF::X` and `Foo::CLASS` are recognized in any case
