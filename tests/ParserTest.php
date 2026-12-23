@@ -1169,7 +1169,7 @@ PHP,
         $phpConstants = $phpCode->getConstants();
 
         static::assertCount(1, $phpConstants);
-        static::assertSame('Lall', $phpConstants['\foo\bar\FOO_BAR']->value);
+        static::assertSame('Lall', $phpConstants['FOO_BAR']->value);
     }
 
     public function testSimpleBrokenPhpDocStringInput(): void

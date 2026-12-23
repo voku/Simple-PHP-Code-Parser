@@ -30,7 +30,8 @@ class PHPDefineConstant extends PHPConst
             &&
             \property_exists($node->args[0]->value, 'value')
         ) {
-            $constName = $this->getConstantFQN($node, (string)$node->args[0]->value->value);
+            // define() ignores the namespace it is called in.
+            $constName = (string)$node->args[0]->value->value;
         } else {
             $constName = '';
         }

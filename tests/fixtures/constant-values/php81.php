@@ -9,6 +9,9 @@ use voku\tests\fixtures\ConstantValues\Other as Alias;
 const REFERENCE = Alias::VALUE;
 const REFERENCE_TO_NAMESPACED = TOP_LEVEL . '!';
 
+\define('CONSTANT_VALUES_DEFINED', 1 + 2);
+\define('voku\tests\fixtures\ConstantValues\DEFINED', ['key' => Alias::VALUE]);
+
 /**
  * Nothing in here refers to application code: every value has to be known.
  */

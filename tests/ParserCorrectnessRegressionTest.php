@@ -183,15 +183,60 @@ final class ParserCorrectnessRegressionTest extends TestCase
         static::assertSame(['OK'], \array_keys($constants));
     }
 
-    public function testDefineNamespaceIsUnchangedForNestedCalls(): void
+    public function testDefineIgnoresTheNamespaceItIsCalledIn(): void
     {
         $constants = $this->parse('<?php namespace N;
-            define("DIRECT", 1);
+            const DIRECT = "const";
+            define("DIRECT", "define");
             if (define("CONDITION", 1)) { define("NESTED", 1); }
             defined("X") || define("X", 1);
+            define("Other\\QUALIFIED", 1);
         ')->getConstants();
 
-        static::assertSame(['\N\DIRECT', '\N\CONDITION', 'NESTED', 'X'], \array_keys($constants));
+        static::assertSame(
+            ['\N\DIRECT', 'DIRECT', 'CONDITION', 'NESTED', 'X', 'Other\QUALIFIED'],
+            \array_keys($constants)
+        );
+        static::assertSame('const', $constants['\N\DIRECT']->value);
+        static::assertSame('define', $constants['DIRECT']->value);
+    }
+
+    public function testParseErrorsNameTheFileAndLineOfTheSource(): void
+    {
+        $directory = \sys_get_temp_dir() . '/spcp-errors-' . \bin2hex(\random_bytes(6));
+        \mkdir($directory);
+        // Enough files for several workers.
+        $expected = [];
+        for ($i = 10; $i < 20; ++$i) {
+            \file_put_contents("{$directory}/f{$i}.php", "<?php\n\n\$a = ;\n");
+            $expected[] = "{$directory}/f{$i}.php:3 | Syntax error, unexpected ';' on line 3";
+        }
+        \file_put_contents("{$directory}/f20.php", "<?php\nuse A\\X;\nuse B\\X;\n");
+        $expected[] = "{$directory}/f20.php:3 | Cannot use B\\X as X because the name is already in use on line 3";
+
+        try {
+            $single = PhpCodeParser::getFromFile("{$directory}/f10.php")->getParseErrors();
+            $sequential = PhpCodeParser::getFromDirectory($directory, options: ParserOptions::astOnly())->getParseErrors();
+            $parallel = PhpCodeParser::getFromDirectory($directory, options: ParserOptions::astOnlyParallel())->getParseErrors();
+        } finally {
+            \array_map('unlink', \glob($directory . '/*.php') ?: []);
+            \rmdir($directory);
+        }
+
+        static::assertSame([$expected[0]], $single);
+        \sort($sequential);
+        static::assertSame($expected, $sequential);
+        \sort($parallel);
+        static::assertSame($expected, $parallel);
+
+        static::assertSame(
+            ["?:3 | Syntax error, unexpected ';' on line 3"],
+            $this->parse("<?php\n\n\$a = ;\n")->getParseErrors()
+        );
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/^Syntax error, unexpected \';\' on line 3$/D');
+        PhpCodeParser::getAstFromString("<?php\n\n\$a = ;\n");
     }
 
     public function testSiblingDirectoryWithSamePrefixIsOutsideOfTheParsedPath(): void

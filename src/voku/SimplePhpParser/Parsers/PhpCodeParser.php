@@ -666,7 +666,7 @@ final class PhpCodeParser
         ParserContainer $parserContainer,
         ASTVisitor $visitor
     ) {
-        $errorHandler = new ParserErrorHandler();
+        $errorHandler = new ParserErrorHandler($fileName);
 
         $parsedCode = self::parseDeclarations($phpCode, $parserContainer->options())
             ?? self::parseAst($phpCode, $errorHandler);
@@ -699,11 +699,11 @@ final class PhpCodeParser
                 } catch (\Throwable $exception) {
                     // One unreadable declaration must not cost the models of all other files.
                     $unreadable[\spl_object_id($candidate)] = true;
-                    $errorHandler->handleError(self::createModelError($exception, $fileName, $candidate));
+                    $errorHandler->handleError(self::createModelError($exception, $candidate));
                 }
             }
         } catch (\Throwable $exception) {
-            $errorHandler->handleError(self::createModelError($exception, $fileName));
+            $errorHandler->handleError(self::createModelError($exception));
         } finally {
             $preparation->releaseParentLinks();
         }
@@ -713,13 +713,13 @@ final class PhpCodeParser
         return $errorHandler->hasErrors() ? $errorHandler : $parserContainer;
     }
 
-    private static function createModelError(\Throwable $exception, ?string $fileName, ?Node $node = null): Error
+    private static function createModelError(\Throwable $exception, ?Node $node = null): Error
     {
         $isParserError = $exception instanceof Error;
         $line = $isParserError ? $exception->getStartLine() : ($node?->getStartLine() ?? -1);
 
         return new Error(
-            'Could not read the declaration' . ($fileName === null ? '' : ' in ' . $fileName) . ': '
+            'Could not read the declaration: '
                 . ($isParserError ? $exception->getRawMessage() : $exception::class . ': ' . $exception->getMessage()),
             $line > 0 ? ['startLine' => $line] : []
         );

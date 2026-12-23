@@ -355,7 +355,9 @@ class ParserContainer
     public function setParseError(ParserErrorHandler $error): void
     {
         foreach ($error->getErrors() as $errorInner) {
-            $this->parse_errors[] = $errorInner->getFile() . ':' . $errorInner->getLine() . ' | ' . $errorInner->getMessage();
+            // getFile() and getLine() are where the error was created, not where the source is broken.
+            $line = $errorInner->getStartLine();
+            $this->parse_errors[] = ($error->fileName ?? '?') . ':' . ($line > 0 ? $line : '?') . ' | ' . $errorInner->getMessage();
         }
     }
 
