@@ -243,16 +243,11 @@ final class Utils
             }
 
             if ($item->key !== null) {
-                $key = self::getPhpParserValueFromNode($item->key, $classStr, $parserContainer);
-                if (
-                    $key === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER
-                    || ($key !== null && !\is_scalar($key))
-                    || (\is_float($key) && !(\abs($key) < \PHP_INT_MAX))
-                ) {
+                $key = self::getArrayKeyFromNode($item->key, $classStr, $parserContainer);
+                if ($key === null) {
                     return self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER;
                 }
-                // PHP converts these too, but reports some of them as deprecated.
-                $result[\is_bool($key) || \is_float($key) ? (int) $key : (string) $key] = $elements[0];
+                $result[$key] = $elements[0];
 
                 continue;
             }
@@ -270,6 +265,28 @@ final class Utils
         }
 
         return $result;
+    }
+
+    /**
+     * The key PHP uses, which converts some types, or null if it is unknown or invalid.
+     *
+     * @phpstan-param class-string|null $classStr
+     */
+    private static function getArrayKeyFromNode(
+        Expr $node,
+        ?string $classStr,
+        ?ParserContainer $parserContainer
+    ): int|string|null {
+        $key = self::getPhpParserValueFromNode($node, $classStr, $parserContainer);
+
+        return match (true) {
+            $key === self::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER => null,
+            $key === null => '',
+            \is_int($key), \is_string($key) => $key,
+            \is_bool($key) => (int) $key,
+            \is_float($key) && \is_finite($key) && \abs($key) < \PHP_INT_MAX => (int) $key,
+            default => null,
+        };
     }
 
     /**

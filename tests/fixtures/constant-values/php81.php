@@ -47,12 +47,12 @@ class Literals
     public const SPACESHIP = 3 <=> 2;
     public const EQUAL = '1' == 1;
     public const IDENTICAL = '1' === 1;
-    public const LOGIC = true && false || !0;
-    public const LOGIC_XOR = (true xor true);
+    public const LOGIC = \PHP_INT_SIZE > 2 && \PHP_INT_SIZE < 2 || !\E_ALL;
+    public const LOGIC_XOR = (\PHP_INT_SIZE > 2 xor \E_ALL > 2);
 
-    public const TERNARY = 1 > 2 ? 'yes' : 'no';
-    public const NESTED_TERNARY = true ? (false ? 1 : 2) : 3;
-    public const SHORT_TERNARY = 0 ?: 'fallback';
+    public const TERNARY = \PHP_INT_SIZE > 2 ? 'yes' : 'no';
+    public const NESTED_TERNARY = \PHP_INT_SIZE > 2 ? (\PHP_INT_SIZE < 2 ? 1 : 2) : 3;
+    public const SHORT_TERNARY = \PHP_INT_SIZE % 2 ?: 'fallback';
     public const COALESCE = null ?? 'fallback';
     public const COALESCE_OFFSET = ['a' => 1]['b'] ?? 'none';
     public const OFFSET = ['x' => ['y' => 'z']]['x']['y'];
