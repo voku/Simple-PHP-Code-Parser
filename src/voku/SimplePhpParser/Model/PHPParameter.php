@@ -266,16 +266,22 @@ class PHPParameter extends BasePHPElement
 
             if (!empty($parsedParamTags)) {
                 foreach ($parsedParamTags as $parsedParamTag) {
-                    if ($parsedParamTag instanceof \phpDocumentor\Reflection\DocBlock\Tags\Param) {
-                        // check only the current "param"-tag
-                        if (\strtoupper($parameterName) !== \strtoupper((string) $parsedParamTag->getVariableName())) {
-                            continue;
-                        }
+                    // check only the current "param"-tag
+                    if (
+                        $parsedParamTag instanceof \phpDocumentor\Reflection\DocBlock\Tags\Param
+                        &&
+                        \strtoupper($parameterName) !== \strtoupper((string) $parsedParamTag->getVariableName())
+                    ) {
+                        continue;
+                    }
 
+                    $parsedParamTagParam = Utils::removeLinePrefixInQuotes((string) $parsedParamTag);
+
+                    if ($parsedParamTag instanceof \phpDocumentor\Reflection\DocBlock\Tags\Param) {
                         $type = $parsedParamTag->getType();
                         $this->typeFromPhpDoc = Utils::normalizePhpType($type . '');
 
-                        $typeFromPhpDocMaybeWithCommentTmp = \trim((string) $parsedParamTag);
+                        $typeFromPhpDocMaybeWithCommentTmp = \trim($parsedParamTagParam);
                         if (
                             $typeFromPhpDocMaybeWithCommentTmp
                             &&
@@ -290,7 +296,6 @@ class PHPParameter extends BasePHPElement
                         }
                     }
 
-                    $parsedParamTagParam = (string) $parsedParamTag;
                     $spitedData = Utils::splitTypeAndVariable($parsedParamTag);
                     $variableName = $spitedData['variableName'];
 

@@ -41,6 +41,38 @@ final class Utils
     }
 
     /**
+     * Remove the "* " that reflection-docblock >= 6.0.2 leaves in a tag.
+     *
+     * It puts "* " in front of every continuation line for the lexer of phpstan/phpdoc-parser
+     * and removes it again afterwards, but not from double-quoted text with a line break,
+     * because that is a single token.
+     */
+    public static function removeLinePrefixInQuotes(string $tagText): string
+    {
+        static $isPrefixLeft = null;
+
+        if (!\str_contains($tagText, "\n* ")) {
+            return $tagText;
+        }
+
+        // Other versions keep the text as it is, where "* " can only be a list.
+        $isPrefixLeft ??= \str_contains(
+            (string) DocFactoryProvider::getDocFactory()->create("/**\n * @var string \"a\n * b\"\n */")->getTags()[0],
+            '*'
+        );
+        if (!$isPrefixLeft) {
+            return $tagText;
+        }
+
+        // Skip the quoted strings within one line, as the lexer does.
+        return (string) \preg_replace_callback(
+            '~(?:\'(?:\\\\[^\r\n]|[^\'\r\n\\\\])*+\'|"(?:\\\\[^\r\n]|[^"\r\n\\\\])*+")(*SKIP)(*FAIL)|"[^"]*+"~',
+            static fn (array $match): string => \str_replace("\n* ", "\n", $match[0]),
+            $tagText
+        );
+    }
+
+    /**
      * @param \phpDocumentor\Reflection\DocBlock\Tag $parsedParamTag
      *
      * @return array{parsedParamTagStr: string, variableName: null|string}

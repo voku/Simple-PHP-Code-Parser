@@ -123,6 +123,8 @@ class PHPInterface extends BasePHPClass
 
         $this->is_iterable = $interface->isIterable();
 
+        $this->collectTagsFromDocComment((string) $interface->getDocComment());
+
         // Extract PHP 8.0+ attributes
         $this->attributes = Utils::extractAttributesFromReflection($interface);
 

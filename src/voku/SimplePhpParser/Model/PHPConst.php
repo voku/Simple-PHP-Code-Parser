@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace voku\SimplePhpParser\Model;
 
+use PhpParser\Node;
 use PhpParser\Node\Const_;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassConst;
@@ -110,7 +111,8 @@ class PHPConst extends BasePHPElement
             $this->type = self::typeOfValue($node->value, $value);
         }
 
-        $this->collectTags($node);
+        // php-parser attaches the docblock to the `const` statement.
+        $this->collectTags($node->getDocComment() === null && $parentNode instanceof Node ? $parentNode : $node);
 
         if ($node->getAttribute('parent') instanceof ClassConst) {
             $this->parentName = static::getFQN($node->getAttribute('parent')->getAttribute('parent'));
@@ -171,6 +173,8 @@ class PHPConst extends BasePHPElement
 
         // Extract PHP 8.0+ attributes
         $this->attributes = Utils::extractAttributesFromReflection($constant);
+
+        $this->collectTagsFromDocComment((string) $constant->getDocComment());
 
         return $this;
     }

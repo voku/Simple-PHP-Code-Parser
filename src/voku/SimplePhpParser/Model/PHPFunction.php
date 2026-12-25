@@ -203,6 +203,8 @@ class PHPFunction extends BasePHPElement
             }
         }
 
+        $this->readDocBlockFromReflection($function);
+
         $docComment = $function->getDocComment();
         if ($docComment) {
             $this->readPhpDoc($docComment);
@@ -258,6 +260,28 @@ class PHPFunction extends BasePHPElement
     }
 
     /**
+     * The AST pass reads the same from the source, but it never sees e.g. the methods
+     * of a trait or a parent class in another file.
+     */
+    protected function readDocBlockFromReflection(\ReflectionFunctionAbstract $function): void
+    {
+        $docComment = $function->getDocComment();
+        if ($docComment === false) {
+            return;
+        }
+
+        try {
+            $phpDoc = DocFactoryProvider::getDocFactory()->create($docComment);
+            $this->summary = $phpDoc->getSummary();
+            $this->description = (string) $phpDoc->getDescription();
+        } catch (\Exception $e) {
+            // collectTagsFromDocComment() parses the same docblock and reports the error
+        }
+
+        $this->collectTagsFromDocComment($docComment);
+    }
+
+    /**
      * @param Doc|string $doc
      */
     protected function readPhpDoc($doc, ?\phpDocumentor\Reflection\Types\Context $context = null): void
@@ -279,9 +303,10 @@ class PHPFunction extends BasePHPElement
             if (!empty($parsedReturnTag)) {
                 /** @var Return_ $parsedReturnTagReturn */
                 $parsedReturnTagReturn = $parsedReturnTag[0];
+                $parsedReturnTagStr = Utils::removeLinePrefixInQuotes((string) $parsedReturnTagReturn);
 
                 if ($parsedReturnTagReturn instanceof Return_) {
-                    $this->returnTypeFromPhpDocMaybeWithComment = \trim((string) $parsedReturnTagReturn);
+                    $this->returnTypeFromPhpDocMaybeWithComment = \trim($parsedReturnTagStr);
 
                     $type = $parsedReturnTagReturn->getType();
                     $this->returnTypeFromPhpDoc = Utils::normalizePhpType(\ltrim((string) $type, '\\'));
@@ -292,8 +317,8 @@ class PHPFunction extends BasePHPElement
                     }
                 }
 
-                $this->returnPhpDocRaw = (string) $parsedReturnTagReturn;
-                $this->returnTypeFromPhpDocExtended = Utils::modernPhpdoc((string) $parsedReturnTagReturn);
+                $this->returnPhpDocRaw = $parsedReturnTagStr;
+                $this->returnTypeFromPhpDocExtended = Utils::modernPhpdoc($parsedReturnTagStr);
             }
 
             $parsedReturnTag = $phpDoc->getTagsByName('psalm-return')

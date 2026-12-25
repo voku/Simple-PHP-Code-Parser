@@ -6,6 +6,7 @@ namespace voku\SimplePhpParser\Model;
 
 use PhpParser\Node;
 use voku\SimplePhpParser\Parsers\Helper\DocFactoryProvider;
+use voku\SimplePhpParser\Parsers\Helper\Utils;
 
 trait PHPDocElement
 {
@@ -70,16 +71,20 @@ trait PHPDocElement
 
     protected function collectTags(Node $node): void
     {
-        $docComment = $node->getDocComment();
-        if ($docComment) {
+        $this->collectTagsFromDocComment((string) $node->getDocComment());
+    }
+
+    protected function collectTagsFromDocComment(string $docComment): void
+    {
+        if ($docComment !== '') {
             try {
-                $phpDoc = DocFactoryProvider::getDocFactory()->create((string)$docComment->getText());
+                $phpDoc = DocFactoryProvider::getDocFactory()->create($docComment);
 
                 $tags = $phpDoc->getTags();
                 $tagsByName = [];
                 foreach ($tags as $tag) {
                     $tagName = $tag->getName();
-                    $this->tagNames[$tagName] = $tag->render();
+                    $this->tagNames[$tagName] = Utils::removeLinePrefixInQuotes($tag->render());
                     $tagsByName[$tagName][] = $tag;
                 }
 

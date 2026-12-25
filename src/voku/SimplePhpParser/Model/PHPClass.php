@@ -199,6 +199,8 @@ class PHPClass extends BasePHPClass
 
         $this->is_iterable = $clazz->isIterable();
 
+        $this->collectTagsFromDocComment((string) $clazz->getDocComment());
+
         $this->collectTraitUsesFromReflection($clazz);
 
         // Extract PHP 8.0+ attributes
@@ -466,7 +468,7 @@ class PHPClass extends BasePHPClass
 
                         $propertyPhp->typeFromPhpDoc = Utils::normalizePhpType($type . '');
 
-                        $typeFromPhpDocMaybeWithCommentTmp = \trim((string) $parsedPropertyTag);
+                        $typeFromPhpDocMaybeWithCommentTmp = \trim(Utils::removeLinePrefixInQuotes((string) $parsedPropertyTag));
                         if (
                             $typeFromPhpDocMaybeWithCommentTmp
                             &&
