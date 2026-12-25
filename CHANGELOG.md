@@ -1,8 +1,8 @@
 # Changelog
 
-### Unreleased
+### 0.22.20 (2026-12-25)
 
-- fix: `summary`, `description` and the tags (`hasDeprecatedTag`, `tagNames`, ...) of methods that are only read through reflection, such as those of a trait or a parent class in another file, are no longer empty. `getMethodsInfo()` therefore returns their `fullDescription`, `is_deprecated`, `is_internal` etc., and leaves them out with `$skipDeprecatedMethods`
+- fix: `summary`, `description` and the tags (`hasDeprecatedTag`, `tagNames`, ...) of methods that are only read through reflection, such as those of a trait or a parent class in another file, are no longer empty. `getMethodsInfo()` therefore returns their `fullDescription`, `is_deprecated`, `is_internal` etc., and leaves out the deprecated ones with `$skipDeprecatedMethods`
 - fix: constants have the tags of their docblock. php-parser attaches it to the `const` or `define()` statement, where it was never looked for
 - fix: `*` no longer appears in the description of a tag if double-quoted text goes over more than one line, for example in `typeFromPhpDocMaybeWithComment`
 
