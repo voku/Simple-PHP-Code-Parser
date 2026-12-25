@@ -81,13 +81,19 @@ trait PHPDocElement
                 $phpDoc = DocFactoryProvider::getDocFactory()->create($docComment);
 
                 $tags = $phpDoc->getTags();
+                $tagNames = [];
                 $tagsByName = [];
                 foreach ($tags as $tag) {
                     $tagName = $tag->getName();
-                    $this->tagNames[$tagName] = Utils::removeLinePrefixInQuotes($tag->render());
+                    $tagText = $tag->render();
+                    $tagNames[$tagName] = \in_array($tagName, Utils::TAGS_WITH_LINE_PREFIX, true)
+                        ? Utils::removeLinePrefixInQuotes($tagText)
+                        : $tagText;
                     $tagsByName[$tagName][] = $tag;
                 }
 
+                // The source replaces what was read from an already loaded declaration.
+                $this->tagNames = $tagNames;
                 $this->linkTags = $tagsByName['link'] ?? [];
                 $this->seeTags = $tagsByName['see'] ?? [];
                 $this->sinceTags = $tagsByName['since'] ?? [];

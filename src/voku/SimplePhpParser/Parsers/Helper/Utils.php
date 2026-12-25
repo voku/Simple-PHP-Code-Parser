@@ -26,6 +26,30 @@ use voku\SimplePhpParser\Model\PHPAttributeExpression;
 final class Utils
 {
     public const GET_PHP_PARSER_VALUE_FROM_NODE_HELPER = '!!!_SIMPLE_PHP_CODE_PARSER_HELPER_!!!';
+
+    /**
+     * The tags reflection-docblock parses with phpstan/phpdoc-parser, see removeLinePrefixInQuotes().
+     *
+     * @internal
+     */
+    public const TAGS_WITH_LINE_PREFIX = [
+        'param',
+        'var',
+        'return',
+        'property',
+        'property-read',
+        'property-write',
+        'method',
+        'mixin',
+        'extends',
+        'implements',
+        'template',
+        'template-covariant',
+        'template-extends',
+        'template-implements',
+        'throws',
+    ];
+
     private const MAX_BROKEN_PHPDOC_RECOVERY_ATTEMPTS = 32;
     private const MAX_PHPDOC_TYPE_CACHE_ENTRIES = 2048;
 

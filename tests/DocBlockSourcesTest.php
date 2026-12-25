@@ -61,7 +61,24 @@ final class DocBlockSourcesTest extends TestCase
         static::assertSame("From the trait.\n\nWith more details.", $info['fromTrait']['fullDescription']);
         static::assertTrue($info['fromTrait']['is_deprecated']);
         static::assertTrue($info['fromParent']['is_internal']);
-        static::assertArrayNotHasKey('fromTrait', $class->getMethodsInfo([], true));
+
+        $info = $class->getMethodsInfo(['public'], true);
+        static::assertArrayHasKey('fromParent', $info);
+        static::assertArrayNotHasKey('fromTrait', $info);
+    }
+
+    public function testTheParsedSourceReplacesTheTagsOfTheLoadedDeclaration(): void
+    {
+        $container = PhpCodeParser::getFromString('<?php
+            namespace voku\tests\fixtures\DocBlocks;
+
+            /** @internal the parsed revision */
+            function documented_function(): void {}
+        ');
+
+        $function = $container->getFunctions()['voku\tests\fixtures\DocBlocks\documented_function'];
+        static::assertSame(['internal' => '@internal the parsed revision'], $function->tagNames);
+        static::assertFalse($function->hasDeprecatedTag);
     }
 
     public function testModelsReadOnlyThroughReflection(): void
@@ -105,6 +122,8 @@ final class DocBlockSourcesTest extends TestCase
                 define("NESTED_DEFINE", 1);
             }
 
+            (/** @deprecated call */ define("CALL_DEFINE", 1));
+
             class Constants {
                 /** @deprecated class */
                 const OLD = 1;
@@ -140,6 +159,7 @@ final class DocBlockSourcesTest extends TestCase
         static::assertSame(['deprecated' => '@deprecated define'], $constants['OLD_DEFINE']->tagNames);
         static::assertSame([], $constants['PLAIN_DEFINE']->tagNames);
         static::assertSame(['deprecated' => '@deprecated nested'], $constants['NESTED_DEFINE']->tagNames);
+        static::assertSame(['deprecated' => '@deprecated call'], $constants['CALL_DEFINE']->tagNames);
 
         $constants = $container->getClass('DocBlockSources\Constants')->constants ?? [];
         static::assertTrue($constants['OLD']->hasDeprecatedTag);
@@ -184,6 +204,9 @@ final class DocBlockSourcesTest extends TestCase
                  *
                  * @return string a "quoted
                  * text" here
+                 *
+                 * @deprecated use "one of
+                 * * these"
                  */
                 public function method($map, $quote) {}
             }
@@ -207,5 +230,6 @@ final class DocBlockSourcesTest extends TestCase
             "string \$quote a \"list\n* item\" and\n* item",
             $method->parameters['quote']->typeFromPhpDocMaybeWithComment
         );
+        static::assertSame("@deprecated use \"one of\n* these\"", $method->tagNames['deprecated']);
     }
 }

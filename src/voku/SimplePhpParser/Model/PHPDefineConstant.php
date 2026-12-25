@@ -52,9 +52,9 @@ class PHPDefineConstant extends PHPConst
             $this->type = self::typeOfValue($valueNode->value, $value);
         }
 
-        // php-parser attaches the docblock to the statement.
+        // php-parser attaches the docblock to the statement, unless the call is e.g. in parentheses.
         $parentNode = $node->getAttribute('parent');
-        $this->collectTags($parentNode instanceof Expression ? $parentNode : $node);
+        $this->collectTags($node->getDocComment() === null && $parentNode instanceof Expression ? $parentNode : $node);
 
         return $this;
     }
