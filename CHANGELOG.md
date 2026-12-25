@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+- fix: `summary`, `description` and the tags (`hasDeprecatedTag`, `tagNames`, ...) of methods that are only read through reflection, such as those of a trait or a parent class in another file, are no longer empty. `getMethodsInfo()` therefore returns their `fullDescription`, `is_deprecated`, `is_internal` etc., and leaves them out with `$skipDeprecatedMethods`
+- fix: constants have the tags of their docblock. php-parser attaches it to the `const` or `define()` statement, where it was never looked for
+- fix: `*` no longer appears in the description of a tag if double-quoted text goes over more than one line, for example in `typeFromPhpDocMaybeWithComment`
+
 ### 0.22.19 (2026-12-23)
 
 - fix (behavior change): constants that refer to something else no longer have the name of their target as value. `const A = Foo::BAR`, `const B = Suit::Hearts->value` or `define('C', foo())` returned `'BAR'`, `'value'` and `'foo'`; now the value is resolved, or `null` if it is unknown. `::class` resolves to the class name with a leading backslash, like in property and parameter defaults. With reflection enrichment the real values are read, including enum cases, for which referenced classes are loaded like for property and parameter defaults; `ParserOptions::astOnly()` still loads no code, so references to other constants are `null` there

@@ -222,6 +222,8 @@ class PHPMethod extends PHPFunction
             }
         }
 
+        $this->readDocBlockFromReflection($method);
+
         $docComment = $method->getDocComment();
         if ($docComment) {
             if (\stripos($docComment, '@inheritdoc') !== false) {

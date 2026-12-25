@@ -10,6 +10,7 @@ use PhpParser\Node\Stmt\ClassConst;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Const_;
+use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\Node\Stmt\Property;
@@ -150,25 +151,9 @@ final class ModelAstPreparation
             $statements = (array) $node->stmts;
             $this->contexts[] = PhpDocContextConnector::createContext($node->name?->toString() ?? '', $statements);
             $this->linkChildren($node, $statements);
-            foreach ($statements as $statement) {
-                $this->linkDirectCalls($statement);
-            }
-        }
-    }
-
-    /**
-     * define() derives its namespace from the grandparent, so only calls directly
-     * below a namespace-level statement need their parent.
-     */
-    private function linkDirectCalls(Node\Stmt $statement): void
-    {
-        foreach ($statement->getSubNodeNames() as $subNodeName) {
-            $subNode = $statement->{$subNodeName};
-            foreach (\is_array($subNode) ? $subNode : [$subNode] as $child) {
-                if ($child instanceof FuncCall) {
-                    $this->linkChildren($statement, [$child]);
-                }
-            }
+        } elseif ($node instanceof Expression && $node->expr instanceof FuncCall) {
+            // The docblock of a define() belongs to the statement.
+            $this->linkChildren($node, [$node->expr]);
         }
     }
 

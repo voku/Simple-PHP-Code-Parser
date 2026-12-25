@@ -374,7 +374,7 @@ final class PHPTrait extends BasePHPClass
 
                         $propertyPhp->typeFromPhpDoc = Utils::normalizePhpType($type . '');
 
-                        $typeFromPhpDocMaybeWithCommentTmp = \trim((string) $parsedPropertyTag);
+                        $typeFromPhpDocMaybeWithCommentTmp = \trim(Utils::removeLinePrefixInQuotes((string) $parsedPropertyTag));
                         if (
                             $typeFromPhpDocMaybeWithCommentTmp
                             &&

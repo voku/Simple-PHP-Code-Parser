@@ -468,7 +468,7 @@ class PHPProperty extends BasePHPElement
 
             if (!empty($parsedParamTags)) {
                 foreach ($parsedParamTags as $parsedParamTag) {
-                    $parsedParamTagParam = (string) $parsedParamTag;
+                    $parsedParamTagParam = Utils::removeLinePrefixInQuotes((string) $parsedParamTag);
 
                     if ($parsedParamTag instanceof \phpDocumentor\Reflection\DocBlock\Tags\Var_) {
                         $type = $parsedParamTag->getType();

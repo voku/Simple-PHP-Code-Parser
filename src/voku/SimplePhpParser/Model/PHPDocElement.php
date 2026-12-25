@@ -6,6 +6,7 @@ namespace voku\SimplePhpParser\Model;
 
 use PhpParser\Node;
 use voku\SimplePhpParser\Parsers\Helper\DocFactoryProvider;
+use voku\SimplePhpParser\Parsers\Helper\Utils;
 
 trait PHPDocElement
 {
@@ -70,19 +71,29 @@ trait PHPDocElement
 
     protected function collectTags(Node $node): void
     {
-        $docComment = $node->getDocComment();
-        if ($docComment) {
+        $this->collectTagsFromDocComment((string) $node->getDocComment());
+    }
+
+    protected function collectTagsFromDocComment(string $docComment): void
+    {
+        if ($docComment !== '') {
             try {
-                $phpDoc = DocFactoryProvider::getDocFactory()->create((string)$docComment->getText());
+                $phpDoc = DocFactoryProvider::getDocFactory()->create($docComment);
 
                 $tags = $phpDoc->getTags();
+                $tagNames = [];
                 $tagsByName = [];
                 foreach ($tags as $tag) {
                     $tagName = $tag->getName();
-                    $this->tagNames[$tagName] = $tag->render();
+                    $tagText = $tag->render();
+                    $tagNames[$tagName] = \in_array($tagName, Utils::TAGS_WITH_LINE_PREFIX, true)
+                        ? Utils::removeLinePrefixInQuotes($tagText)
+                        : $tagText;
                     $tagsByName[$tagName][] = $tag;
                 }
 
+                // The source replaces what was read from an already loaded declaration.
+                $this->tagNames = $tagNames;
                 $this->linkTags = $tagsByName['link'] ?? [];
                 $this->seeTags = $tagsByName['see'] ?? [];
                 $this->sinceTags = $tagsByName['since'] ?? [];

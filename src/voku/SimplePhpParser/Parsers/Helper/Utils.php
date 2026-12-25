@@ -26,6 +26,30 @@ use voku\SimplePhpParser\Model\PHPAttributeExpression;
 final class Utils
 {
     public const GET_PHP_PARSER_VALUE_FROM_NODE_HELPER = '!!!_SIMPLE_PHP_CODE_PARSER_HELPER_!!!';
+
+    /**
+     * The tags reflection-docblock parses with phpstan/phpdoc-parser, see removeLinePrefixInQuotes().
+     *
+     * @internal
+     */
+    public const TAGS_WITH_LINE_PREFIX = [
+        'param',
+        'var',
+        'return',
+        'property',
+        'property-read',
+        'property-write',
+        'method',
+        'mixin',
+        'extends',
+        'implements',
+        'template',
+        'template-covariant',
+        'template-extends',
+        'template-implements',
+        'throws',
+    ];
+
     private const MAX_BROKEN_PHPDOC_RECOVERY_ATTEMPTS = 32;
     private const MAX_PHPDOC_TYPE_CACHE_ENTRIES = 2048;
 
@@ -38,6 +62,38 @@ final class Utils
     public static function flattenArray(array $arr, bool $group): array
     {
         return \iterator_to_array(new RecursiveIteratorIterator(new RecursiveArrayIterator($arr)), $group);
+    }
+
+    /**
+     * Remove the "* " that reflection-docblock >= 6.0.2 leaves in a tag.
+     *
+     * It puts "* " in front of every continuation line for the lexer of phpstan/phpdoc-parser
+     * and removes it again afterwards, but not from double-quoted text with a line break,
+     * because that is a single token.
+     */
+    public static function removeLinePrefixInQuotes(string $tagText): string
+    {
+        static $isPrefixLeft = null;
+
+        if (!\str_contains($tagText, "\n* ")) {
+            return $tagText;
+        }
+
+        // Other versions keep the text as it is, where "* " can only be a list.
+        $isPrefixLeft ??= \str_contains(
+            (string) DocFactoryProvider::getDocFactory()->create("/**\n * @var string \"a\n * b\"\n */")->getTags()[0],
+            '*'
+        );
+        if (!$isPrefixLeft) {
+            return $tagText;
+        }
+
+        // Skip the quoted strings within one line, as the lexer does.
+        return (string) \preg_replace_callback(
+            '~(?:\'(?:\\\\[^\r\n]|[^\'\r\n\\\\])*+\'|"(?:\\\\[^\r\n]|[^"\r\n\\\\])*+")(*SKIP)(*FAIL)|"[^"]*+"~',
+            static fn (array $match): string => \str_replace("\n* ", "\n", $match[0]),
+            $tagText
+        );
     }
 
     /**

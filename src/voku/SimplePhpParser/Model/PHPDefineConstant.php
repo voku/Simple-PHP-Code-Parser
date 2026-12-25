@@ -6,6 +6,7 @@ namespace voku\SimplePhpParser\Model;
 
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Stmt\Expression;
 use voku\SimplePhpParser\Parsers\Helper\Utils;
 
 class PHPDefineConstant extends PHPConst
@@ -51,7 +52,9 @@ class PHPDefineConstant extends PHPConst
             $this->type = self::typeOfValue($valueNode->value, $value);
         }
 
-        $this->collectTags($node);
+        // php-parser attaches the docblock to the statement, unless the call is e.g. in parentheses.
+        $parentNode = $node->getAttribute('parent');
+        $this->collectTags($node->getDocComment() === null && $parentNode instanceof Expression ? $parentNode : $node);
 
         return $this;
     }
