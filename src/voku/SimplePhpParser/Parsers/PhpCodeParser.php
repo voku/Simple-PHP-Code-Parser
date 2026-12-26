@@ -980,6 +980,9 @@ final class PhpCodeParser
             $phpFileArray[self::CACHE_KEY_HELPER . \hash('sha256', $path)] = $path;
         }
 
+        // The filesystem returns the files in any order, but the order decides which one of several declarations wins.
+        \asort($phpFileArray, \SORT_STRING);
+
         foreach ($phpFileArray as $cacheKey => $path) {
             $content = \file_get_contents($path);
             if ($content === false) {

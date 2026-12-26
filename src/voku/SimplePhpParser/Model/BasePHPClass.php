@@ -79,6 +79,22 @@ abstract class BasePHPClass extends BasePHPElement
     public ?bool $is_iterable = null;
 
     /**
+     * Stubs can declare a method more than once, e.g. for different PHP versions. Like for functions and classes, the
+     * last declaration wins but keeps the position of the first one.
+     *
+     * @return array<string, \PhpParser\Node\Stmt\ClassMethod>
+     */
+    protected static function getLastMethodDeclarations(\PhpParser\Node\Stmt\ClassLike $node): array
+    {
+        $methods = [];
+        foreach ($node->getMethods() as $method) {
+            $methods[$method->name->name] = $method;
+        }
+
+        return $methods;
+    }
+
+    /**
      * Check if the parsed class-like node can be safely autoloaded on the
      * current runtime without triggering fatal syntax errors from newer PHP features.
      */

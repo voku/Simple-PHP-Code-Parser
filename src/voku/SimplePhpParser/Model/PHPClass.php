@@ -112,9 +112,7 @@ class PHPClass extends BasePHPClass
             }
         }
 
-        foreach ($node->getMethods() as $method) {
-            $methodNameTmp = $method->name->name;
-
+        foreach (self::getLastMethodDeclarations($node) as $methodNameTmp => $method) {
             if (isset($this->methods[$methodNameTmp])) {
                 if (self::containsRelativeType($method->returnType)) {
                     $this->methods[$methodNameTmp]->returnType = null;
@@ -498,7 +496,14 @@ class PHPClass extends BasePHPClass
 
     private function addPromotedPropertiesFromConstructor(Class_ $node): void
     {
-        $method = $node->getMethod('__construct');
+        // The last declaration wins, like for the methods; getMethod() returns the first one.
+        $method = null;
+        foreach ($node->getMethods() as $declaration) {
+            if ($declaration->name->toLowerString() === '__construct') {
+                $method = $declaration;
+            }
+        }
+
         if ($method === null) {
             return;
         }

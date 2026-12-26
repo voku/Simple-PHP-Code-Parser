@@ -1,5 +1,10 @@
 # Changelog
 
+### 0.22.21 (2026-12-26)
+
+- fix (behavior change): the files of a directory are parsed in the order of their paths instead of the order the filesystem returns them in. If several files declare the same name, the last declaration wins, so the result could differ between two machines
+- fix: a method that is declared more than once in the same class, interface, trait or enum, such as in stubs for different PHP versions, is the last declaration instead of a mix of all of them (return type of the first one, parameters of every one). The promoted properties of a class come from the last constructor, too
+
 ### 0.22.20 (2026-12-25)
 
 - fix: `summary`, `description` and the tags (`hasDeprecatedTag`, `tagNames`, ...) of methods that are only read through reflection, such as those of a trait or a parent class in another file, are no longer empty. `getMethodsInfo()` therefore returns their `fullDescription`, `is_deprecated`, `is_internal` etc., and leaves out the deprecated ones with `$skipDeprecatedMethods`

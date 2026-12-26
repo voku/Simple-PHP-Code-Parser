@@ -70,9 +70,7 @@ final class PHPTrait extends BasePHPClass
             }
         }
 
-        foreach ($node->getMethods() as $method) {
-            $methodNameTmp = $method->name->name;
-
+        foreach (self::getLastMethodDeclarations($node) as $methodNameTmp => $method) {
             if (isset($this->methods[$methodNameTmp])) {
                 $this->methods[$methodNameTmp] = $this->methods[$methodNameTmp]->readObjectFromPhpNode($method, $this->name);
             } else {
