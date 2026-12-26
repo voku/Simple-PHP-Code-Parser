@@ -1,6 +1,6 @@
 # Changelog
 
-### Unreleased
+### 0.22.22 (2026-12-26)
 
 - add: `PHPParameter::$hasDefaultValue` and `PHPParameter::$defaultValueSource`, the default value as it is written in the source. `$defaultValue` is `null` for a required parameter, for `= null` and for a value that is unknown, such as an undefined constant
 - add: `$earlierDeclarations` has the other declarations if something is declared more than once, for example in an `if` / `else` or in several stub files. Before, all but the last one were lost
