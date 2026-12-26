@@ -99,31 +99,38 @@ final class InheritedMethods
             }
 
             foreach ($this->find($trait, $visited) as $method) {
-                $isReplaced = false;
-                $visibility = '';
-                foreach ($class->traitAdaptations as $adaptation) {
-                    if (\strcasecmp($adaptation['method'], $method->name) !== 0) {
-                        continue;
-                    }
-
-                    if ($adaptation['type'] === 'precedence') {
-                        $isReplaced = $isReplaced || \in_array($trait->name, $adaptation['insteadOf'] ?? [], true);
-                    } elseif ($adaptation['trait'] === null || $adaptation['trait'] === $trait->name) {
-                        if (($adaptation['alias'] ?? null) !== null) {
-                            $methods[] = self::adapt($method, $adaptation['alias'], $adaptation['visibility'] ?? '');
-                        } else {
-                            $visibility = $adaptation['visibility'] ?? '';
-                        }
-                    }
-                }
-
-                if (!$isReplaced) {
-                    $methods[] = self::adapt($method, $method->name, $visibility);
-                }
+                \array_push($methods, ...self::applyAdaptations($method, $trait->name, $class));
             }
         }
 
         return $methods;
+    }
+
+    /**
+     * @return list<PHPMethod> none if "insteadof" replaces the method, and one more for every alias
+     */
+    private static function applyAdaptations(PHPMethod $method, string $traitName, BasePHPClass $class): array
+    {
+        $aliases = [];
+        $visibility = '';
+        $isReplaced = false;
+        foreach ($class->traitAdaptations as $adaptation) {
+            if (\strcasecmp($adaptation['method'], $method->name) !== 0) {
+                continue;
+            }
+
+            if ($adaptation['type'] === 'precedence') {
+                $isReplaced = $isReplaced || \in_array($traitName, $adaptation['insteadOf'] ?? [], true);
+            } elseif (!\in_array($adaptation['trait'], [null, $traitName], true)) {
+                continue;
+            } elseif (isset($adaptation['alias'])) {
+                $aliases[] = self::adapt($method, $adaptation['alias'], $adaptation['visibility'] ?? '');
+            } else {
+                $visibility = $adaptation['visibility'] ?? '';
+            }
+        }
+
+        return $isReplaced ? $aliases : [...$aliases, self::adapt($method, $method->name, $visibility)];
     }
 
     /**

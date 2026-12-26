@@ -78,10 +78,10 @@ final class DeclarationDiscoveryTest extends TestCase
 
     public function testDefaultValuesFromReflectionHaveNoSource(): void
     {
-        $code = '<?php class ReflectedDefaultFixture extends \ArrayObject { public function own($x = 1) {} }';
-        eval(\substr($code, 5));
+        $file = __DIR__ . '/DeclarationDiscoveryFixture.php';
+        require_once $file;
 
-        $methods = PhpCodeParser::getFromString($code)->getClasses()['ReflectedDefaultFixture']->methods;
+        $methods = PhpCodeParser::getFromFile($file)->getClasses()['voku\tests\DeclarationDiscoveryFixture\ReflectedDefault']->methods;
 
         static::assertSame(['x' => [true, '1']], self::readDefaults($methods['own']->parameters));
         static::assertSame(['key' => [false, null]], self::readDefaults($methods['offsetGet']->parameters));
@@ -187,7 +187,7 @@ final class DeclarationDiscoveryTest extends TestCase
 
         try {
             foreach (['3', '2', '1'] as $file) {
-                require $directory . '/' . $file . '.php';
+                require_once $directory . '/' . $file . '.php';
             }
 
             $container = PhpCodeParser::getPhpFiles($directory);
@@ -259,69 +259,11 @@ final class DeclarationDiscoveryTest extends TestCase
      */
     public function testMethodsWithInheritedAreTheOnesOfPhp(): void
     {
-        $code = <<<'CODE'
-            <?php
-            namespace InheritedMethodsFixture;
+        $file = __DIR__ . '/DeclarationDiscoveryFixture.php';
+        require_once $file;
 
-            interface RootInterface { public function root(); }
-            interface LeftInterface extends RootInterface { public function left(); }
-            interface RightInterface extends RootInterface { public static function right(); }
-            interface BothInterface extends LeftInterface, RightInterface {}
-
-            trait Inner {
-                private function inner() {}
-                public function shared() {}
-            }
-            trait Outer {
-                use Inner { inner as protected innerAlias; }
-                public static function outer() {}
-                abstract public function fromParent();
-                abstract public function required();
-            }
-            trait Other {
-                public function shared() {}
-                public function outer() {}
-                public function Mixed_Case() {}
-                protected function hidden() {}
-            }
-
-            class Base {
-                private function secret() {}
-                protected function visible() {}
-                public function fromParent() {}
-                public function overridden() {}
-                public function outer() {}
-            }
-            abstract class Middle extends Base implements BothInterface {
-                use Outer, Other {
-                    Outer::shared insteadof Other;
-                    Other::outer insteadof Outer;
-                    Other::shared as protected otherShared;
-                    Mixed_Case as mixedAlias;
-                    hidden as public;
-                    Outer::outer as private staticOuter;
-                }
-                public function OVERRIDDEN() {}
-                public function required() {}
-            }
-            abstract class Leaf extends Middle implements RootInterface {
-                use Other { Other::hidden as public; }
-                public function mixed_case() {}
-                public function left() {}
-            }
-            enum Suit implements BothInterface {
-                use Other;
-                case Hearts;
-                public function root() {}
-                public function left() {}
-                public static function right() {}
-            }
-            CODE;
-        eval(\substr($code, 5));
-
-        $astOnly = PhpCodeParser::getFromString($code, [], ParserOptions::astOnly());
-        $classLikes = self::getClassLikes($astOnly);
-        static::assertCount(11, $classLikes);
+        $classLikes = self::getClassLikes(PhpCodeParser::getFromFile($file, options: ParserOptions::astOnly()));
+        static::assertCount(12, $classLikes);
 
         foreach ($classLikes as $name => $classLike) {
             $expected = [];
@@ -347,17 +289,18 @@ final class DeclarationDiscoveryTest extends TestCase
         }
 
         // Adapted copies must not change the model of the trait.
-        $trait = $classLikes['InheritedMethodsFixture\Other'];
+        $trait = $classLikes['voku\tests\DeclarationDiscoveryFixture\Other'];
         static::assertSame(['shared', 'outer', 'Mixed_Case', 'hidden'], \array_keys($trait->methods));
         static::assertSame('hidden', $trait->methods['hidden']->name);
         static::assertSame('protected', $trait->methods['hidden']->access);
 
         // Reflection has everything already.
-        foreach (self::getClassLikes(PhpCodeParser::getFromString($code)) as $name => $classLike) {
+        $reflectedClassLikes = self::getClassLikes(PhpCodeParser::getFromFile($file));
+        foreach ($classLikes as $name => $classLike) {
             static::assertSame(
-                self::sort(\array_keys($classLikes[$name]->getMethodsWithInherited())),
+                self::sort(\array_keys($classLike->getMethodsWithInherited())),
                 self::sort(\array_keys(\array_filter(
-                    $classLike->getMethodsWithInherited(),
+                    $reflectedClassLikes[$name]->getMethodsWithInherited(),
                     static fn (PHPMethod $method): bool => $method->line !== null
                 ))),
                 $name
