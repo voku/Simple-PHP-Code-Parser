@@ -180,6 +180,31 @@ $methodInfo = $phpClasses[MyService::class]->getMethodsInfo();
 $propertyInfo = $phpClasses[MyService::class]->getPropertiesInfo();
 ```
 
+### Stubs and other code that is not loaded
+
+`ParserOptions::astOnly()` only reads the source: it neither loads nor reflects it. This also works for stubs, which
+often declare something more than once and use constants that do not exist.
+
+```php
+$phpCode = PhpCodeParser::getFromDirectory(__DIR__ . '/stubs', fileExtensions: ['.stub.php'], options: ParserOptions::astOnly());
+$phpFunctions = $phpCode->getFunctions();
+
+// $defaultValue is also null if the value is unknown, so there is the expression from the source, too.
+$parameter = $phpFunctions['sort']->parameters['flags'];
+var_dump($parameter->hasDefaultValue);    // true
+var_dump($parameter->defaultValueSource); // "SORT_REGULAR"
+
+// The last declaration wins, and it has the earlier ones with the same name.
+var_dump($phpFunctions['apache_response_headers']->earlierDeclarations); // "PHPFunction[]"-objects
+
+// The text of all tags: in $tagNames, repeated tags replace each other.
+var_dump($phpFunctions['array_multisort']->tagsByName['prefer-ref']); // ["@prefer-ref $array", "@prefer-ref $rest"]
+
+// $methods only has the methods the class declares itself.
+$class = $phpCode->getClasses()['RecursiveArrayIterator'];
+var_dump($class->getMethodsWithInherited()); // "PHPMethod[]"-objects, also from traits, parent classes and interfaces
+```
+
 ### Source navigation and complete syntax access
 
 Every parsed model element exposes its inclusive source range. This lets an

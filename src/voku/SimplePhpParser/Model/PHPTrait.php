@@ -82,6 +82,8 @@ final class PHPTrait extends BasePHPClass
             }
         }
 
+        $this->readEarlierMethodDeclarations($node);
+
         // Constants in traits (PHP 8.2+)
         foreach ($node->getConstants() as $constNode) {
             foreach ($constNode->consts as $const) {

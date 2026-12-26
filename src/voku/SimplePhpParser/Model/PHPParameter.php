@@ -18,6 +18,19 @@ class PHPParameter extends BasePHPElement
      */
     public $defaultValue;
 
+    /**
+     * Whether the parameter has a default value: $defaultValue is also null if the value is unknown.
+     */
+    public bool $hasDefaultValue = false;
+
+    /**
+     * The default value as it is written in the source, e.g. "SORT_REGULAR | SORT_FLAG_CASE".
+     *
+     * The value is null without a default value, when the active php-parser lexer does not
+     * expose file offsets or when the element was created from reflection.
+     */
+    public ?string $defaultValueSource = null;
+
     public ?string $phpDocRaw = null;
 
     public ?string $type = null;
@@ -104,6 +117,9 @@ class PHPParameter extends BasePHPElement
             }
         }
 
+        $this->hasDefaultValue = $parameter->default !== null;
+        $this->defaultValueSource = $parameter->getAttribute('defaultValueSource');
+
         if ($parameter->default) {
             $defaultValue = Utils::getPhpParserValueFromNode($parameter->default, $classStr, $this->parserContainer);
             if ($defaultValue !== Utils::GET_PHP_PARSER_VALUE_FROM_NODE_HELPER) {
@@ -150,7 +166,8 @@ class PHPParameter extends BasePHPElement
             $this->file = $fileTmp;
         }
 
-        if ($parameter->isDefaultValueAvailable()) {
+        $this->hasDefaultValue = $parameter->isDefaultValueAvailable();
+        if ($this->hasDefaultValue) {
             try {
                 $this->defaultValue = $parameter->getDefaultValue();
             } catch (\ReflectionException $e) {

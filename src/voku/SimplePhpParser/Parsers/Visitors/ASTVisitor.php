@@ -21,6 +21,7 @@ use voku\SimplePhpParser\Model\PHPDefineConstant;
 use voku\SimplePhpParser\Model\PHPEnum;
 use voku\SimplePhpParser\Model\PHPFunction;
 use voku\SimplePhpParser\Model\PHPInterface;
+use voku\SimplePhpParser\Model\PHPMethod;
 use voku\SimplePhpParser\Model\PHPTrait;
 use voku\SimplePhpParser\Parsers\Helper\ParserContainer;
 
@@ -45,12 +46,21 @@ final class ASTVisitor extends NodeVisitorAbstract
     private \WeakMap $anonymousClasses;
 
     /**
+     * What was read from the source. Everything else in the container comes from reflection,
+     * which describes a declaration of the source again instead of being another one.
+     *
+     * @var \WeakMap<BasePHPElement, true>
+     */
+    private \WeakMap $declarations;
+
+    /**
      * @param \voku\SimplePhpParser\Parsers\Helper\ParserContainer $parserContainer
      */
     public function __construct(ParserContainer $parserContainer)
     {
         $this->parserContainer = $parserContainer;
         $this->anonymousClasses = new \WeakMap();
+        $this->declarations = new \WeakMap();
     }
 
     /**
@@ -66,6 +76,7 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $function->file = $this->fileName;
                 $function = $function->readObjectFromPhpNode($node);
                 $this->propagateFileName($function);
+                $this->keepEarlierDeclaration($function, $this->parserContainer->getFunctions()[$function->name] ?? null);
                 $this->parserContainer->addFunction($function);
 
                 break;
@@ -77,26 +88,25 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $constant = $constant->readObjectFromPhpNode($node);
                 $this->propagateFileName($constant);
                 if ($constant->parentName === null) {
+                    $this->keepEarlierDeclaration($constant, $this->parserContainer->getConstants()[$constant->name] ?? null);
                     $this->parserContainer->addConstant($constant);
-                } elseif ($constant->parentName === '') {
+
+                    break;
+                }
+
+                if ($constant->parentName === '') {
                     $classNode = $node->getAttribute('parent')?->getAttribute('parent');
-                    if ($classNode instanceof Class_ && isset($this->anonymousClasses[$classNode])) {
-                        $this->anonymousClasses[$classNode]->constants[$constant->name] = $constant;
-                    }
-                } elseif (($phpCodeParentConstantName = $this->parserContainer->getClass($constant->parentName)) !== null) {
-                    $phpCodeParentConstantName->constants[$constant->name] = $constant;
-                } elseif (($enum = $this->parserContainer->getEnum($constant->parentName)) !== null) {
-                    $enum->constants[$constant->name] = $constant;
+                    $owner = $classNode instanceof Class_ ? $this->anonymousClasses[$classNode] ?? null : null;
                 } else {
-                    $interface = $this->parserContainer->getInterface($constant->parentName);
-                    if ($interface) {
-                        $interface->constants[$constant->name] = $constant;
-                    } else {
-                        $trait = $this->parserContainer->getTrait($constant->parentName);
-                        if ($trait) {
-                            $trait->constants[$constant->name] = $constant;
-                        }
-                    }
+                    $owner = $this->parserContainer->getClass($constant->parentName)
+                        ?? $this->parserContainer->getEnum($constant->parentName)
+                        ?? $this->parserContainer->getInterface($constant->parentName)
+                        ?? $this->parserContainer->getTrait($constant->parentName);
+                }
+
+                if ($owner !== null) {
+                    $this->keepEarlierDeclaration($constant, $owner->constants[$constant->name] ?? null);
+                    $owner->constants[$constant->name] = $constant;
                 }
 
                 break;
@@ -119,6 +129,7 @@ final class ASTVisitor extends NodeVisitorAbstract
                     $constant->file = $this->fileName;
                     $constant = $constant->readObjectFromPhpNode($node);
                     $this->propagateFileName($constant);
+                    $this->keepEarlierDeclaration($constant, $this->parserContainer->getConstants()[$constant->name] ?? null);
                     $this->parserContainer->addConstant($constant);
                 }
 
@@ -130,6 +141,7 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $interface->file = $this->fileName;
                 $interface = $interface->readObjectFromPhpNode($node);
                 $this->propagateFileName($interface);
+                $this->keepEarlierDeclaration($interface, $this->parserContainer->getInterface($interface->name));
                 $this->parserContainer->addInterface($interface);
 
                 break;
@@ -140,6 +152,7 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $trait->file = $this->fileName;
                 $trait = $trait->readObjectFromPhpNode($node);
                 $this->propagateFileName($trait);
+                $this->keepEarlierDeclaration($trait, $this->parserContainer->getTrait($trait->name));
                 $this->parserContainer->addTrait($trait);
 
                 break;
@@ -150,6 +163,7 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $class->file = $this->fileName;
                 $class = $class->readObjectFromPhpNode($node);
                 $this->propagateFileName($class);
+                $this->keepEarlierDeclaration($class, $this->parserContainer->getClass($class->name));
                 $this->parserContainer->addClass($class);
                 if ($class->name === '') {
                     $this->anonymousClasses[$node] = $class;
@@ -163,6 +177,7 @@ final class ASTVisitor extends NodeVisitorAbstract
                 $enum->file = $this->fileName;
                 $enum = $enum->readObjectFromPhpNode($node);
                 $this->propagateFileName($enum);
+                $this->keepEarlierDeclaration($enum, $this->parserContainer->getEnum($enum->name));
                 $this->parserContainer->addEnum($enum);
 
                 break;
@@ -178,10 +193,26 @@ final class ASTVisitor extends NodeVisitorAbstract
         return $node;
     }
 
+    private function keepEarlierDeclaration(BasePHPElement $element, ?BasePHPElement $existing): void
+    {
+        $this->declarations[$element] = true;
+
+        if ($existing !== null && isset($this->declarations[$existing])) {
+            $element->earlierDeclarations = [...$existing->earlierDeclarations, $existing];
+            $existing->earlierDeclarations = [];
+        }
+    }
+
     private function propagateFileName(BasePHPElement $element): void
     {
         if ($element->file === null) {
             $element->file = $this->fileName;
+        }
+
+        if ($element instanceof PHPMethod) {
+            foreach ($element->earlierDeclarations as $earlierDeclaration) {
+                $this->propagateFileName($earlierDeclaration);
+            }
         }
 
         if ($element instanceof PHPFunction) {

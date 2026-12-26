@@ -138,6 +138,8 @@ class PHPClass extends BasePHPClass
             }
         }
 
+        $this->readEarlierMethodDeclarations($node);
+
         $this->addPromotedPropertiesFromConstructor($node);
 
         if (!empty($node->implements)) {
