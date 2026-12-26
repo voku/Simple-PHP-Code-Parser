@@ -18,26 +18,46 @@ use voku\SimplePhpParser\Model\PHPMethod;
 final class InheritedMethods
 {
     /**
-     * The same interface can be reached in many ways.
+     * The same trait or interface can be reached in many ways, and broken code can extend itself.
      *
-     * @var array<string, array<string, PHPMethod>>
+     * @var \WeakMap<BasePHPClass, array<string, PHPMethod>>
      */
-    private array $interfaceMethods = [];
+    private \WeakMap $methods;
+
+    /**
+     * @var \WeakMap<BasePHPClass, array<string, PHPMethod>>
+     */
+    private \WeakMap $privateMethodsOfParents;
 
     public function __construct(private readonly ParserContainer $parserContainer)
     {
+        $this->methods = new \WeakMap();
+        $this->privateMethodsOfParents = new \WeakMap();
     }
 
     /**
-     * @param array<string, true> $visited class-likes on the way to this one, because broken code can extend itself
+     * @return array<string, PHPMethod>
+     */
+    public function find(BasePHPClass $class): array
+    {
+        return \array_diff_key($this->findWithPrivate($class), $this->privateMethodsOfParents[$class] ?? []);
+    }
+
+    /**
+     * Private methods of a parent class are not inherited, but they still implement the abstract methods of a trait.
      *
      * @return array<string, PHPMethod>
      */
-    public function find(BasePHPClass $class, array $visited = []): array
+    private function findWithPrivate(BasePHPClass $class): array
     {
-        $visited[$class->name] = true;
+        if (isset($this->methods[$class])) {
+            return $this->methods[$class];
+        }
 
-        $traitMethods = $this->findInTraits($class, $visited);
+        // A class-like that extends itself finds this instead of looking again.
+        $this->methods[$class] = [];
+
+        $traitMethods = $this->findInTraits($class);
         $methods = self::addMissing(
             $class->methods,
             \array_filter($traitMethods, static fn (PHPMethod $method): bool => $method->is_abstract !== true)
@@ -46,11 +66,13 @@ final class InheritedMethods
         $parentClass = $class instanceof PHPClass && $class->parentClass !== null
             ? $this->parserContainer->getClass($class->parentClass)
             : null;
-        if ($parentClass !== null && !isset($visited[$parentClass->name])) {
-            $methods = self::addMissing($methods, \array_filter(
-                $this->find($parentClass, $visited),
-                static fn (PHPMethod $method): bool => $method->access !== 'private'
-            ));
+        if ($parentClass !== null) {
+            $ownMethods = $methods;
+            $methods = self::addMissing($ownMethods, $this->findWithPrivate($parentClass));
+            $this->privateMethodsOfParents[$class] = \array_filter(
+                \array_diff_key($methods, $ownMethods),
+                static fn (PHPMethod $method): bool => $method->access === 'private'
+            );
         }
 
         // An abstract method of a trait does not replace the implementation of the parent class.
@@ -62,43 +84,28 @@ final class InheritedMethods
             default => [],
         };
         foreach ($interfaceNames as $interfaceName) {
-            $methods = self::addMissing($methods, $this->findInInterface($interfaceName));
+            $interface = $this->parserContainer->getInterface($interfaceName);
+            if ($interface !== null) {
+                $methods = self::addMissing($methods, $this->findWithPrivate($interface));
+            }
         }
 
-        return $methods;
+        return $this->methods[$class] = $methods;
     }
 
     /**
-     * @return array<string, PHPMethod>
-     */
-    private function findInInterface(string $name): array
-    {
-        if (!isset($this->interfaceMethods[$name])) {
-            $interface = $this->parserContainer->getInterface($name);
-
-            // An interface that extends itself finds this instead of looking again.
-            $this->interfaceMethods[$name] = [];
-            $this->interfaceMethods[$name] = $interface !== null ? $this->find($interface) : [];
-        }
-
-        return $this->interfaceMethods[$name];
-    }
-
-    /**
-     * @param array<string, true> $visited
-     *
      * @return list<PHPMethod>
      */
-    private function findInTraits(BasePHPClass $class, array $visited): array
+    private function findInTraits(BasePHPClass $class): array
     {
         $methods = [];
         foreach ($class->traitUses as $traitName) {
             $trait = $this->parserContainer->getTrait($traitName);
-            if ($trait === null || isset($visited[$trait->name])) {
+            if ($trait === null) {
                 continue;
             }
 
-            foreach ($this->find($trait, $visited) as $method) {
+            foreach ($this->findWithPrivate($trait) as $method) {
                 \array_push($methods, ...self::applyAdaptations($method, $trait->name, $class));
             }
         }
@@ -113,6 +120,7 @@ final class InheritedMethods
     {
         $aliases = [];
         $visibility = '';
+        $isFinal = false;
         $isReplaced = false;
         foreach ($class->traitAdaptations as $adaptation) {
             if (\strcasecmp($adaptation['method'], $method->name) !== 0) {
@@ -120,25 +128,26 @@ final class InheritedMethods
             }
 
             if ($adaptation['type'] === 'precedence') {
-                $isReplaced = $isReplaced || \in_array($traitName, $adaptation['insteadOf'] ?? [], true);
-            } elseif (!\in_array($adaptation['trait'], [null, $traitName], true)) {
+                $isReplaced = $isReplaced || \in_array(\strtolower($traitName), \array_map('strtolower', $adaptation['insteadOf'] ?? []), true);
+            } elseif ($adaptation['trait'] !== null && \strcasecmp($adaptation['trait'], $traitName) !== 0) {
                 continue;
             } elseif (isset($adaptation['alias'])) {
-                $aliases[] = self::adapt($method, $adaptation['alias'], $adaptation['visibility'] ?? '');
+                $aliases[] = self::adapt($method, $adaptation['alias'], $adaptation['visibility'] ?? '', isset($adaptation['isFinal']));
             } else {
-                $visibility = $adaptation['visibility'] ?? '';
+                $visibility = ($adaptation['visibility'] ?? '') ?: $visibility;
+                $isFinal = $isFinal || isset($adaptation['isFinal']);
             }
         }
 
-        return $isReplaced ? $aliases : [...$aliases, self::adapt($method, $method->name, $visibility)];
+        return $isReplaced ? $aliases : [...$aliases, self::adapt($method, $method->name, $visibility, $isFinal)];
     }
 
     /**
      * @param ''|'private'|'protected'|'public' $visibility
      */
-    private static function adapt(PHPMethod $method, string $name, string $visibility): PHPMethod
+    private static function adapt(PHPMethod $method, string $name, string $visibility, bool $isFinal): PHPMethod
     {
-        if ($name === $method->name && $visibility === '') {
+        if ($name === $method->name && $visibility === '' && !$isFinal) {
             return $method;
         }
 
@@ -146,6 +155,9 @@ final class InheritedMethods
         $method->name = $name;
         if ($visibility !== '') {
             $method->access = $visibility;
+        }
+        if ($isFinal) {
+            $method->is_final = true;
         }
 
         return $method;

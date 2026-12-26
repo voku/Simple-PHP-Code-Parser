@@ -198,8 +198,11 @@ final class ASTVisitor extends NodeVisitorAbstract
         $this->declarations[$element] = true;
 
         if ($existing !== null && isset($this->declarations[$existing])) {
-            $element->earlierDeclarations = [...$existing->earlierDeclarations, $existing];
+            // move the list, so that it is not copied for every declaration
+            $declarations = $existing->earlierDeclarations;
             $existing->earlierDeclarations = [];
+            $declarations[] = $existing;
+            $element->earlierDeclarations = $declarations;
         }
     }
 

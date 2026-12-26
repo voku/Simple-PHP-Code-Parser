@@ -112,7 +112,7 @@ final class ModelAstPreparation
         if ($node instanceof Node\Stmt) {
             $this->prepareStatement($node);
         } elseif ($node instanceof Node\Param && $node->default !== null) {
-            $node->setAttribute('defaultValueSource', AstNodeInspector::sourceText($node->default, $this->sourceCode));
+            $node->setAttribute('defaultValueSource', AstNodeInspector::defaultValueSource($node, $this->sourceCode));
         }
 
         $this->nameResolver->enterNode($node);

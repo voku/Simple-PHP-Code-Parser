@@ -82,7 +82,7 @@ class Base
 abstract class Middle extends Base implements BothInterface
 {
     use Outer, Other {
-        Outer::shared insteadof Other;
+        Outer::shared insteadof OTHER;
         Other::outer insteadof Outer;
         Other::shared as protected otherShared;
         Mixed_Case as mixedAlias;
@@ -98,13 +98,22 @@ abstract class Middle extends Base implements BothInterface
 }
 abstract class Leaf extends Middle implements RootInterface
 {
-    use Other { Other::hidden as public; }
+    use Other { other::hidden as public; }
     public function mixed_case()
     {
     }
     public function left()
     {
     }
+}
+trait AbstractSecret
+{
+    abstract public function secret();
+    abstract public function unknown();
+}
+abstract class PrivateParent extends Middle
+{
+    use AbstractSecret;
 }
 enum Suit implements BothInterface
 {

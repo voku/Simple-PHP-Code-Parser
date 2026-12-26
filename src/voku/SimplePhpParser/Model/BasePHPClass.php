@@ -61,6 +61,7 @@ abstract class BasePHPClass extends BasePHPElement
      *     method: string,
      *     alias?: string|null,
      *     visibility?: ''|'private'|'protected'|'public',
+     *     isFinal?: true,
      *     insteadOf?: list<class-string>
      * }>
      */
@@ -171,13 +172,15 @@ abstract class BasePHPClass extends BasePHPElement
                 }
 
                 if ($adaptation instanceof \PhpParser\Node\Stmt\TraitUseAdaptation\Alias) {
+                    // since PHP 8.3
+                    $isFinal = self::hasFinalModifier($adaptation->newModifier ?? 0);
                     $this->traitAdaptations[] = [
                         'type'       => 'alias',
                         'trait'      => $traitName,
                         'method'     => $adaptation->method->toString(),
                         'alias'      => $adaptation->newName?->toString(),
                         'visibility' => self::getVisibilityFromModifierFlags($adaptation->newModifier ?? 0),
-                    ];
+                    ] + ($isFinal ? ['isFinal' => true] : []);
 
                     continue;
                 }

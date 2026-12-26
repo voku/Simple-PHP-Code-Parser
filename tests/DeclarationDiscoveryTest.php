@@ -36,6 +36,9 @@ final class DeclarationDiscoveryTest extends TestCase
                     'b',
                 ],
                 string $text = "x\n",
+                $parentheses = ( (1) ),
+                $operation = (1 + 2) * (3),
+                $call = [(1)],
                 &...$rest
             ) {
                 return $flags;
@@ -50,6 +53,9 @@ final class DeclarationDiscoveryTest extends TestCase
             'hex'      => [true, '0x1F'],
             'list'     => [true, "[\n        'a' => self::A, // comment\n        'b',\n    ]"],
             'text'     => [true, '"x\n"'],
+            'parentheses' => [true, '( (1) )'],
+            'operation' => [true, '(1 + 2) * (3)'],
+            'call' => [true, '[(1)]'],
             'rest'     => [false, null],
         ];
 
@@ -263,7 +269,7 @@ final class DeclarationDiscoveryTest extends TestCase
         require_once $file;
 
         $classLikes = self::getClassLikes(PhpCodeParser::getFromFile($file, options: ParserOptions::astOnly()));
-        static::assertCount(12, $classLikes);
+        static::assertCount(14, $classLikes);
 
         foreach ($classLikes as $name => $classLike) {
             $expected = [];
@@ -333,6 +339,33 @@ final class DeclarationDiscoveryTest extends TestCase
         static::assertSame(['t', 'u'], $names['U']);
         static::assertSame(['i', 'j'], $names['I']);
         static::assertSame(['i', 'j'], $names['J']);
+    }
+
+    public function testMethodsWithInheritedUseFinalOfTraitAdaptations(): void
+    {
+        // This is PHP 8.3 syntax.
+        $code = '<?php trait T { public function a() {} protected function b() {} } class C { use T { b as final; b as public; a as final aa; } }';
+
+        $class = PhpCodeParser::getFromString($code, [], ParserOptions::astOnly())->getClasses()['C'];
+
+        static::assertSame([true, false, true], \array_map(static fn (array $adaptation): bool => isset($adaptation['isFinal']), $class->traitAdaptations));
+        static::assertSame(
+            ['aa' => 'final public', 'a' => 'public', 'b' => 'final public'],
+            \array_map(self::readModifiers(...), $class->getMethodsWithInherited())
+        );
+    }
+
+    public function testMethodsWithInheritedReadsSharedTraitsOnce(): void
+    {
+        // Without a cache, these are more than 400 million ways to the same method.
+        $code = '<?php trait T0 { public function m() {} } trait T1 { use T0; }';
+        for ($i = 2; $i <= 40; ++$i) {
+            $code .= \sprintf(' trait T%d { use T%d, T%d; }', $i, $i - 1, $i - 2);
+        }
+
+        $traits = PhpCodeParser::getFromString($code, [], ParserOptions::astOnly())->getTraits();
+
+        static::assertSame(['m'], \array_keys($traits['T40']->getMethodsWithInherited()));
     }
 
     /**

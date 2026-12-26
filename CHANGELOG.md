@@ -5,6 +5,7 @@
 - add: `PHPParameter::$hasDefaultValue` and `PHPParameter::$defaultValueSource`, the default value as it is written in the source. `$defaultValue` is `null` for a required parameter, for `= null` and for a value that is unknown, such as an undefined constant
 - add: `$earlierDeclarations` has the other declarations if something is declared more than once, for example in an `if` / `else` or in several stub files. Before, all but the last one were lost
 - add: `getMethodsWithInherited()` returns the methods of a class, interface, trait or enum including the ones of its traits, parent classes and interfaces. Until now, they were only known with reflection
+- add: an entry of `$traitAdaptations` has `isFinal` if it makes a method final (`method as final`, PHP 8.3)
 - add: `$tagsByName` has the text of all tags. In `$tagNames`, repeated tags replace each other
 
 ### 0.22.21 (2026-12-26)
