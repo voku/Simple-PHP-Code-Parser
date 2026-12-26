@@ -330,6 +330,20 @@ final class ParserCorrectnessRegressionTest extends TestCase
         }
     }
 
+    public function testPromotedPropertiesComeFromTheLastConstructorDeclaration(): void
+    {
+        $class = $this->parse(
+            '<?php class A {'
+            . ' public function __construct(public int $value, public int $old) {}'
+            . ' public function __CONSTRUCT(public string $value) {}'
+            . ' }'
+        )->getClass('A');
+
+        static::assertNotNull($class);
+        static::assertSame(['value'], \array_keys($class->properties));
+        static::assertSame('string', $class->properties['value']->type);
+    }
+
     /**
      * Stubs declare a method once per supported PHP version or build option.
      *
