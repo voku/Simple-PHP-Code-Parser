@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace voku\SimplePhpParser\Model;
 
+use voku\SimplePhpParser\Parsers\Helper\InheritedMethods;
+
 abstract class BasePHPClass extends BasePHPElement
 {
     use PHPDocElement;
@@ -59,6 +61,7 @@ abstract class BasePHPClass extends BasePHPElement
      *     method: string,
      *     alias?: string|null,
      *     visibility?: ''|'private'|'protected'|'public',
+     *     isFinal?: true,
      *     insteadOf?: list<class-string>
      * }>
      */
@@ -79,6 +82,20 @@ abstract class BasePHPClass extends BasePHPElement
     public ?bool $is_iterable = null;
 
     /**
+     * The methods of this class-like together with the ones from its traits, parent classes and interfaces.
+     *
+     * With ParserOptions::astOnly(), $methods only has what is written in the class-like itself. A method that is
+     * declared more than once is only returned once: own methods win, then the ones of traits, of the parent class and
+     * of interfaces. Private methods of a parent class are not inherited. Class-likes that were not parsed are skipped.
+     *
+     * @return array<string, PHPMethod>
+     */
+    public function getMethodsWithInherited(): array
+    {
+        return (new InheritedMethods($this->parserContainer))->find($this);
+    }
+
+    /**
      * Stubs can declare a method more than once, e.g. for different PHP versions. Like for functions and classes, the
      * last declaration wins but keeps the position of the first one.
      *
@@ -92,6 +109,24 @@ abstract class BasePHPClass extends BasePHPElement
         }
 
         return $methods;
+    }
+
+    /**
+     * Read the declarations getLastMethodDeclarations() leaves out.
+     */
+    protected function readEarlierMethodDeclarations(\PhpParser\Node\Stmt\ClassLike $node): void
+    {
+        $lastDeclarations = self::getLastMethodDeclarations($node);
+        if (\count($lastDeclarations) === \count($node->getMethods())) {
+            return;
+        }
+
+        foreach ($node->getMethods() as $method) {
+            $methodName = $method->name->name;
+            if ($method !== $lastDeclarations[$methodName]) {
+                $this->methods[$methodName]->earlierDeclarations[] = (new PHPMethod($this->parserContainer))->readObjectFromPhpNode($method, static::getFQN($node));
+            }
+        }
     }
 
     /**
@@ -137,13 +172,15 @@ abstract class BasePHPClass extends BasePHPElement
                 }
 
                 if ($adaptation instanceof \PhpParser\Node\Stmt\TraitUseAdaptation\Alias) {
+                    // since PHP 8.3
+                    $isFinal = self::hasFinalModifier($adaptation->newModifier ?? 0);
                     $this->traitAdaptations[] = [
                         'type'       => 'alias',
                         'trait'      => $traitName,
                         'method'     => $adaptation->method->toString(),
                         'alias'      => $adaptation->newName?->toString(),
                         'visibility' => self::getVisibilityFromModifierFlags($adaptation->newModifier ?? 0),
-                    ];
+                    ] + ($isFinal ? ['isFinal' => true] : []);
 
                     continue;
                 }

@@ -23,6 +23,35 @@ final class AstNodeInspector
     }
 
     /**
+     * The nodes of php-parser do not include the parentheses around an expression, e.g. of "$x = (1)".
+     */
+    public static function defaultValueSource(Node\Param $parameter, string $sourceCode): ?string
+    {
+        if ($parameter->default === null) {
+            return null;
+        }
+
+        $source = self::sourceText($parameter->default, $sourceCode);
+        if ($source === null || $parameter->var->getEndFilePos() < 0) {
+            return $source;
+        }
+
+        $start = $parameter->default->getStartFilePos();
+        $before = \substr($sourceCode, $parameter->var->getEndFilePos() + 1, $start - $parameter->var->getEndFilePos() - 1);
+        if (\preg_match('/\((?:\s|\()*$/', $before, $match) !== 1) {
+            return $source;
+        }
+
+        // the same number of closing parentheses
+        $end = $parameter->default->getEndFilePos() + 1;
+        if (\preg_match('/\G(?:\s*\)){' . \substr_count($match[0], '(') . '}/', $sourceCode, $closing, 0, $end) !== 1) {
+            return $source;
+        }
+
+        return $match[0] . $source . $closing[0];
+    }
+
+    /**
      * The range of the declaration a node owns: the node itself plus the PHPDoc comment
      * (and attributes) in front of it, which php-parser keeps outside the node range.
      *

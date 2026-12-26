@@ -125,6 +125,8 @@ class PHPEnum extends BasePHPClass
             }
         }
 
+        $this->readEarlierMethodDeclarations($node);
+
         foreach ($node->getConstants() as $constNode) {
             foreach ($constNode->consts as $const) {
                 $constNameTmp = $const->name->name;

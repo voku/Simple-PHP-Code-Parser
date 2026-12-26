@@ -682,7 +682,7 @@ final class PhpCodeParser
         $visitor->fileName = $fileName;
 
         try {
-            $preparation->prepare($parsedCode);
+            $preparation->prepare($parsedCode, $phpCode);
 
             // Pass 2: extract model objects from the already-resolved AST. Only the
             // nodes recorded during pass 1 can matter, so no second tree walk.

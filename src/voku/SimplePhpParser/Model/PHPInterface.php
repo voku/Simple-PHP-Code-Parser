@@ -70,6 +70,8 @@ class PHPInterface extends BasePHPClass
             }
         }
 
+        $this->readEarlierMethodDeclarations($node);
+
         if (!empty($node->extends)) {
             foreach ($node->extends as $interfaceExtendedNode) {
                 /** @var class-string $interfaceExtended */

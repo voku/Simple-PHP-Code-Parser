@@ -81,6 +81,16 @@ abstract class BasePHPElement
 
     public ?int $pos = null;
 
+    /**
+     * The other declarations with the same name, in the order they were parsed, e.g. in an
+     * `if` / `else` or in several stub files. This element is the last one of them.
+     *
+     * Filled for constants, functions, classes, interfaces, traits, enums and methods.
+     *
+     * @var list<static>
+     */
+    public array $earlierDeclarations = [];
+
     public ParserContainer $parserContainer;
 
     public function __construct(ParserContainer $parserContainer)

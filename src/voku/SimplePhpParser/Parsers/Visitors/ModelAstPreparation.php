@@ -15,6 +15,7 @@ use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\Node\Stmt\Property;
 use PhpParser\NodeVisitor\NameResolver;
+use voku\SimplePhpParser\Parsers\Helper\AstNodeInspector;
 
 /**
  * Prepares an AST for model extraction in one walk: resolves names, attaches the PHPDoc
@@ -51,15 +52,19 @@ final class ModelAstPreparation
      */
     private array $linkedNodes = [];
 
+    private string $sourceCode = '';
+
     public function __construct(private readonly NameResolver $nameResolver)
     {
     }
 
     /**
      * @param array<int, Node> $nodes
+     * @param string           $sourceCode the code the nodes were parsed from
      */
-    public function prepare(array $nodes): void
+    public function prepare(array $nodes, string $sourceCode): void
     {
+        $this->sourceCode = $sourceCode;
         $this->candidates = [];
         $this->linkedNodes = [];
         $this->contexts = [PhpDocContextConnector::createContext('', $nodes)];
@@ -106,6 +111,8 @@ final class ModelAstPreparation
 
         if ($node instanceof Node\Stmt) {
             $this->prepareStatement($node);
+        } elseif ($node instanceof Node\Param && $node->default !== null) {
+            $node->setAttribute('defaultValueSource', AstNodeInspector::defaultValueSource($node, $this->sourceCode));
         }
 
         $this->nameResolver->enterNode($node);

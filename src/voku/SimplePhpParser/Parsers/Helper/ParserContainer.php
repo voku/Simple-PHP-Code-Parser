@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace voku\SimplePhpParser\Parsers\Helper;
 
 use voku\SimplePhpParser\Model\BasePHPClass;
+use voku\SimplePhpParser\Model\BasePHPElement;
 use voku\SimplePhpParser\Model\PHPClass;
 use voku\SimplePhpParser\Model\PHPConst;
 use voku\SimplePhpParser\Model\PHPEnum;
@@ -310,12 +311,9 @@ class ParserContainer
                     $position = $positions[$index][$collection][$name] ?? [\PHP_INT_MAX, 0];
                     $first[$name] = isset($first[$name]) ? \min($first[$name], $position) : $position;
 
-                    if (
-                        !isset($merged[$name])
-                        || ($fileOrder[$merged[$name]->file ?? ''] ?? -1) <= ($fileOrder[$element->file ?? ''] ?? -1)
-                    ) {
-                        $merged[$name] = $element;
-                    }
+                    $merged[$name] = isset($merged[$name])
+                        ? self::mergeDeclarations($merged[$name], $element, $fileOrder)
+                        : $element;
                 }
             }
 
@@ -324,6 +322,34 @@ class ParserContainer
                 $this->{$collection}[$name] = $merged[$name];
             }
         }
+    }
+
+    /**
+     * @template T of BasePHPElement
+     *
+     * @param T                  $left
+     * @param T                  $right
+     * @param array<string, int> $fileOrder
+     *
+     * @return T the last declaration
+     */
+    private static function mergeDeclarations(BasePHPElement $left, BasePHPElement $right, array $fileOrder): BasePHPElement
+    {
+        // Declarations of the same file come from the same worker and are in order already.
+        $declarations = [...$left->earlierDeclarations, $left, ...$right->earlierDeclarations, $right];
+        \usort(
+            $declarations,
+            static fn (BasePHPElement $a, BasePHPElement $b): int => ($fileOrder[$a->file ?? ''] ?? -1) <=> ($fileOrder[$b->file ?? ''] ?? -1)
+        );
+
+        foreach ($declarations as $declaration) {
+            $declaration->earlierDeclarations = [];
+        }
+
+        $last = \array_pop($declarations);
+        $last->earlierDeclarations = $declarations;
+
+        return $last;
     }
 
     /**

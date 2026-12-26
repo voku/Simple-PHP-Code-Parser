@@ -50,14 +50,17 @@ final class PublicApiSurfaceTest extends TestCase
                 'seeTags' => 'array',
                 'sinceTags' => 'array',
                 'tagNames' => 'array',
+                'tagsByName' => 'array',
                 'traitAdaptations' => 'array',
                 'traitUses' => 'array',
             ],
             'methods' => [
+                'getMethodsWithInherited' => ['static' => false, 'required' => 0, 'total' => 0],
             ],
         ],
         'voku\\SimplePhpParser\\Model\\BasePHPElement' => [
             'properties' => [
+                'earlierDeclarations' => 'array',
                 'endFilePos' => '?int',
                 'endLine' => '?int',
                 'file' => '?string',
@@ -128,6 +131,7 @@ final class PublicApiSurfaceTest extends TestCase
                 'seeTags' => 'array',
                 'sinceTags' => 'array',
                 'tagNames' => 'array',
+                'tagsByName' => 'array',
                 'type' => '?string',
                 'typeFromDeclaration' => '?string',
                 'value' => 'mixed',
@@ -163,6 +167,7 @@ final class PublicApiSurfaceTest extends TestCase
                 'seeTags' => 'array',
                 'sinceTags' => 'array',
                 'tagNames' => 'array',
+                'tagsByName' => 'array',
             ],
             'methods' => [
             ],
@@ -229,6 +234,7 @@ final class PublicApiSurfaceTest extends TestCase
                 'sinceTags' => 'array',
                 'summary' => 'string',
                 'tagNames' => 'array',
+                'tagsByName' => 'array',
                 'throws' => 'array',
             ],
             'methods' => [
@@ -266,6 +272,8 @@ final class PublicApiSurfaceTest extends TestCase
             'properties' => [
                 'attributes' => 'array',
                 'defaultValue' => 'mixed',
+                'defaultValueSource' => '?string',
+                'hasDefaultValue' => 'bool',
                 'is_inheritdoc' => '?bool',
                 'is_passed_by_ref' => '?bool',
                 'is_promoted' => '?bool',
