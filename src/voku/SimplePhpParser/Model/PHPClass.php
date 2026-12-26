@@ -112,9 +112,7 @@ class PHPClass extends BasePHPClass
             }
         }
 
-        foreach ($node->getMethods() as $method) {
-            $methodNameTmp = $method->name->name;
-
+        foreach (self::getLastMethodDeclarations($node) as $methodNameTmp => $method) {
             if (isset($this->methods[$methodNameTmp])) {
                 if (self::containsRelativeType($method->returnType)) {
                     $this->methods[$methodNameTmp]->returnType = null;

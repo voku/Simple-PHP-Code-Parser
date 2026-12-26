@@ -300,6 +300,74 @@ final class ParserCorrectnessRegressionTest extends TestCase
         static::assertSame(\array_keys($sequential->getClasses()), \array_keys($parallel->getClasses()));
     }
 
+    public function testDirectoryIsParsedInPathOrderAndNotInFilesystemOrder(): void
+    {
+        $directory = \sys_get_temp_dir() . '/spcp-order-' . \bin2hex(\random_bytes(6));
+        \mkdir($directory);
+        $expected = [];
+        for ($i = 10; $i < 34; ++$i) {
+            $expected[] = "Only{$i}";
+        }
+        // Neither the creation order nor its reverse is the path order.
+        foreach ([...\array_slice($expected, 12), ...\array_slice($expected, 0, 12)] as $name) {
+            \file_put_contents("{$directory}/{$name}.php", "<?php class {$name} {} function duplicate(): {$name} {}");
+        }
+
+        try {
+            $results = [
+                PhpCodeParser::getFromDirectory($directory, options: ParserOptions::astOnly()),
+                PhpCodeParser::getFromDirectory($directory, options: ParserOptions::astOnlyParallel()),
+            ];
+        } finally {
+            \array_map('unlink', \glob($directory . '/*.php') ?: []);
+            \rmdir($directory);
+        }
+
+        foreach ($results as $result) {
+            static::assertSame($expected, \array_keys($result->getClasses()));
+            // The last declaration wins, so the order of the files decides which one that is.
+            static::assertSame('\Only33', $result->getFunctions()['duplicate']->returnType);
+        }
+    }
+
+    /**
+     * Stubs declare a method once per supported PHP version or build option.
+     *
+     * @dataProvider provideClassLikesWithDuplicateMethods
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('provideClassLikesWithDuplicateMethods')]
+    public function testLastDeclarationOfADuplicateMethodWins(string $declaration, string $getter): void
+    {
+        $container = $this->parse(
+            "<?php {$declaration} {"
+            . ' /** @param int $old */ #[Old] public function m(int $a, $old = null): int {}'
+            . ' public function other() {}'
+            . ' #[Current] public function m(string $a, ?array $new = null): string {}'
+            . ' }'
+        );
+
+        $methods = \array_values($container->{$getter}())[0]->methods;
+        static::assertSame(['m', 'other'], \array_keys($methods));
+
+        $method = $methods['m'];
+        static::assertSame('string', $method->returnType);
+        static::assertSame(['a', 'new'], \array_keys($method->parameters));
+        static::assertSame('string', $method->parameters['a']->type);
+        static::assertSame('null|array', $method->parameters['new']->type);
+        static::assertSame(['Current'], \array_column($method->attributes, 'name'));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideClassLikesWithDuplicateMethods(): iterable
+    {
+        yield 'class' => ['abstract class DuplicateMethodClass', 'getClasses'];
+        yield 'interface' => ['interface DuplicateMethodInterface', 'getInterfaces'];
+        yield 'trait' => ['trait DuplicateMethodTrait', 'getTraits'];
+        yield 'enum' => ['enum DuplicateMethodEnum', 'getEnums'];
+    }
+
     /**
      * Cyclic ASTs would pile up here until the garbage collector runs.
      */
